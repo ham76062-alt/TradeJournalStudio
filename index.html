@@ -567,6 +567,36 @@
   @media (min-width:640px){.grid4{grid-template-columns:repeat(4,minmax(0,1fr))}}
   .grid2>*,.grid4>*,.grid-outcome>*{min-width:0}
   .input,select.input,textarea.input{min-width:0;max-width:100%}
+
+  /* voice-to-text: mic button + status pill inside each writing box */
+  .voice-wrap{position:relative}
+  .voice-wrap textarea.input{padding-bottom:2.9rem}
+  .voice-btn{position:absolute;right:.5rem;bottom:.5rem;width:2.5rem;height:2.5rem;min-height:2.5rem;
+    display:flex;align-items:center;justify-content:center;border-radius:999px;
+    border:1px solid var(--border);background:var(--surface-strong);color:var(--dim);
+    -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+  .voice-btn:hover:not(:disabled){color:var(--accent);border-color:rgba(34,197,94,.55)}
+  .voice-btn.recording{color:#fff;background:#dc2626;border-color:#f87171;
+    animation:voice-pulse 1.6s ease-out infinite}
+  .voice-btn.recording:hover:not(:disabled){color:#fff;border-color:#fca5a5}
+  @keyframes voice-pulse{0%{box-shadow:0 0 0 0 rgba(220,38,38,.5)}
+    70%{box-shadow:0 0 0 10px rgba(220,38,38,0)}100%{box-shadow:0 0 0 0 rgba(220,38,38,0)}}
+  .voice-btn.unsupported{opacity:.45}
+  .voice-btn.unsupported:hover:not(:disabled){color:var(--dim);border-color:var(--border)}
+  .voice-cancel{position:absolute;right:3.25rem;bottom:.5rem;width:2.5rem;height:2.5rem;min-height:2.5rem;
+    display:flex;align-items:center;justify-content:center;border-radius:999px;
+    border:1px solid var(--border);background:var(--surface-strong);color:var(--dim);
+    font-size:1.125rem;line-height:1}
+  .voice-cancel:hover:not(:disabled){color:var(--loss);border-color:rgba(248,113,113,.55)}
+  .voice-cancel[hidden]{display:none}
+  .voice-status{position:absolute;left:.625rem;bottom:.8125rem;max-width:calc(100% - 7.5rem);
+    font-size:.75rem;font-weight:600;color:var(--dim);background:rgba(6,10,16,.78);
+    border:1px solid var(--border);border-radius:999px;padding:.25rem .625rem;
+    pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .voice-status.listening{color:#fca5a5;border-color:rgba(248,113,113,.5)}
+  .voice-status[hidden]{display:none}
+  .voice-privacy{margin-top:.4375rem;line-height:1.45}
+  @media (prefers-reduced-motion:reduce){.voice-btn.recording{animation:none}}
   input[type="date"].input,input[type="time"].input{width:100%;min-width:0}
   /* Date and Time stack full-width on phones, side by side when there is room */
   .grid-datetime{display:grid;grid-template-columns:minmax(0,1fr);gap:.75rem}
@@ -1091,6 +1121,347 @@ function toast(msg){
   clearTimeout(toastTimer);
   toastTimer=setTimeout(function(){root.innerHTML="";},3200);
 }
+
+/* ---------- voice-to-text (Web Speech API) ----------
+   Free browser dictation for every long-form writing field, built on the
+   native SpeechRecognition / webkitSpeechRecognition: no paid service, no
+   API key, and no audio is recorded or saved by the app. Only the text
+   left in the field is saved, through the existing journal saving, and it
+   stays editable before saving. Dictation appends to what is already
+   written; it never replaces it. Some browsers (Chrome) send speech to
+   their own recognition service (Google's) to produce the text, which the
+   mic tooltip and the hint under the first field in each editor say. */
+var VOICE_PRIVACY="Voice typing uses your browser's speech recognition \u2014 in Chrome, "+
+  "your speech is sent to Google's service to turn it into text. No audio is saved; "+
+  "only the text you keep is saved with your journal.";
+var voiceSession=null; /* the one active dictation, if any */
+var voiceNotice=null;  /* {id,message} to show on a field rebuilt by a re-render */
+var voiceNoticeTimer=null;
+function speechRecognitionCtor(){
+  return window.SpeechRecognition||window.webkitSpeechRecognition||null;
+}
+function voiceSupported(){
+  return !!speechRecognitionCtor()&&window.isSecureContext!==false;
+}
+function micIconSVG(){
+  return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" '+
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+
+    '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>'+
+    '<path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>';
+}
+/* One reusable writing box with its microphone: used by the entry form
+   (Narrative note, Notes, Emotions, Mistakes, Review) and by the note
+   editor in both notebooks, for new notes and edits alike. */
+function voiceTextareaHTML(id,rows,placeholder,value,label){
+  return '<div class="voice-wrap">'+
+    '<textarea class="input voice-input" id="'+id+'" rows="'+rows+'" placeholder="'+
+      esc(placeholder)+'">'+esc(value)+"</textarea>"+
+    '<span class="voice-status" data-voice-status="'+id+'" role="status" '+
+      'aria-live="polite" hidden></span>'+
+    '<button type="button" class="voice-cancel" data-voice-cancel="'+id+'" hidden '+
+      'aria-label="Cancel dictation for '+esc(label)+'" '+
+      'title="Cancel dictation and remove what was just dictated">'+
+      '<span aria-hidden="true">\u00d7</span></button>'+
+    '<button type="button" class="voice-btn" data-voice-for="'+id+'" '+
+      'data-voice-label="'+esc(label)+'" aria-label="Dictate '+esc(label)+' by voice" '+
+      'aria-pressed="false" title="Dictate by voice. Tap again to stop. '+
+      esc(VOICE_PRIVACY)+'">'+micIconSVG()+"</button></div>";
+}
+function voicePrivacyHTML(){
+  return '<p class="hint voice-privacy">Tap the microphone in a writing box to dictate '+
+    "instead of typing. "+esc(VOICE_PRIVACY)+"</p>";
+}
+function dispatchVoiceInput(field){
+  var ev;
+  try{ev=new Event("input",{bubbles:true});}
+  catch(e){ev=document.createEvent("Event");ev.initEvent("input",true,false);}
+  field.dispatchEvent(ev);
+}
+function setVoiceStatus(status,message,listening){
+  if(!status)return;
+  if(status._voiceTimer){clearTimeout(status._voiceTimer);status._voiceTimer=null;}
+  status.textContent=message||"";
+  status.hidden=!message;
+  if(status.classList)status.classList.toggle("listening",!!listening);
+  if(message&&!listening){
+    status._voiceTimer=setTimeout(function(){
+      status.hidden=true;status.textContent="";
+    },5000);
+  }
+}
+function setVoiceUI(session,listening){
+  if(session.btn){
+    session.btn.classList.toggle("recording",!!listening);
+    session.btn.setAttribute("aria-pressed",listening?"true":"false");
+    session.btn.setAttribute("aria-label",listening?
+      "Stop dictating "+session.label:"Dictate "+session.label+" by voice");
+  }
+  if(session.cancelBtn)session.cancelBtn.hidden=!listening;
+}
+function joinDictation(base,dictated){
+  var text=String(dictated||"").replace(/\s+/g," ").trim();
+  if(!text)return base;
+  if(!base)return text;
+  return /\s$/.test(base)?base+text:base+" "+text;
+}
+function writeDictation(session){
+  var value=joinDictation(session.base,
+    (session.finalText+" "+session.interim).trim());
+  session.lastValue=value;
+  if(session.field.value!==value){
+    session.field.value=value;
+    /* the form/draft input handlers pick the text up from here, so
+       saving works exactly as it does for typed text */
+    dispatchVoiceInput(session.field);
+  }
+  session.field.scrollTop=session.field.scrollHeight;
+}
+/* If the user types or deletes in the field mid-dictation, keep their
+   text as the new base instead of overwriting it with the transcript. */
+function adoptManualEdits(session){
+  if(session.field.value!==session.lastValue){
+    session.base=session.field.value;
+    session.finalText="";session.interim="";
+    session.lastValue=session.field.value;
+  }
+}
+function finishVoice(session,message,toastMessage){
+  if(voiceSession!==session)return;
+  voiceSession=null;
+  if(session.stopTimer)clearTimeout(session.stopTimer);
+  if(session.restartTimer)clearTimeout(session.restartTimer);
+  if(session.errorTimer)clearTimeout(session.errorTimer);
+  setVoiceUI(session,false);
+  setVoiceStatus(session.status,message,false);
+  if(toastMessage)toast(toastMessage);
+  var pending=session.pendingStart;
+  if(pending){
+    setTimeout(function(){
+      if(document.contains(pending.field)&&!voiceSession){
+        startVoice(pending.field,pending.btn,pending.status,
+          pending.cancelBtn,pending.label);
+      }
+    },200);
+  }
+}
+function stopVoice(){
+  var session=voiceSession;
+  if(!session||session.stopping)return;
+  session.stopping=true;session.userStopped=true;
+  setVoiceUI(session,false);
+  setVoiceStatus(session.status,"Recording stopped",false);
+  try{session.rec.stop();}
+  catch(e){finishVoice(session,"Recording stopped");return;}
+  /* onend normally finishes the session; never leave it stuck open */
+  session.stopTimer=setTimeout(function(){
+    finishVoice(session,"Recording stopped");
+  },1500);
+}
+function cancelVoice(){
+  var session=voiceSession;
+  if(!session)return;
+  session.cancelled=true;
+  /* remove what this dictation added, unless the user typed over it */
+  if(session.field.value===session.lastValue&&session.field.value!==session.base){
+    session.field.value=session.base;
+    dispatchVoiceInput(session.field);
+  }
+  try{session.rec.abort();}catch(e){}
+  finishVoice(session,"Recording cancelled");
+}
+/* A re-render is about to replace the field being dictated into. The
+   dictated text is already in the form/draft via input events, so end
+   dictation cleanly and leave the stopped note on the rebuilt field. */
+function stopVoiceForRender(rootSelector,stopOtherSurface){
+  var session=voiceSession;
+  if(!session)return;
+  var root=rootSelector?$(rootSelector):null;
+  if(root&&!root.contains(session.field)){
+    if(stopOtherSurface)stopVoice();
+    return;
+  }
+  voiceNotice={id:session.field.id,message:"Recording stopped"};
+  if(voiceNoticeTimer)clearTimeout(voiceNoticeTimer);
+  voiceNoticeTimer=setTimeout(function(){voiceNotice=null;},6000);
+  session.cancelled=true;
+  voiceSession=null;
+  if(session.stopTimer)clearTimeout(session.stopTimer);
+  if(session.restartTimer)clearTimeout(session.restartTimer);
+  if(session.errorTimer)clearTimeout(session.errorTimer);
+  try{session.rec.abort();}catch(e){}
+}
+function startVoice(field,btn,status,cancelBtn,label){
+  if(voiceSession){
+    if(voiceSession.field===field){stopVoice();return;}
+    /* one microphone at a time: stop the other field, then start here */
+    voiceSession.pendingStart={field:field,btn:btn,status:status,
+      cancelBtn:cancelBtn,label:label};
+    stopVoice();return;
+  }
+  var Ctor=speechRecognitionCtor();
+  var rec=null;
+  try{rec=Ctor?new Ctor():null;}catch(e){rec=null;}
+  if(!rec){
+    setVoiceStatus(status,"Not supported in this browser",false);
+    toast("Voice typing isn't supported in this browser. You can keep typing as normal.");
+    return;
+  }
+  var session={rec:rec,field:field,btn:btn,status:status,cancelBtn:cancelBtn,
+    label:label,base:field.value,finalText:"",interim:"",lastValue:field.value,
+    userStopped:false,cancelled:false,stopping:false,
+    fatalMessage:"",fatalToast:"",everStarted:false,startedAt:Date.now(),
+    quickEnds:0,pendingStart:null,stopTimer:null,restartTimer:null,errorTimer:null};
+  voiceSession=session;
+  rec.continuous=true;
+  rec.interimResults=true;
+  rec.maxAlternatives=1;
+  rec.lang=navigator.language||"en-US";
+  rec.onstart=function(){
+    if(voiceSession!==session)return;
+    session.everStarted=true;session.startedAt=Date.now();
+    setVoiceUI(session,true);
+    setVoiceStatus(status,"Listening...",true);
+  };
+  rec.onresult=function(ev){
+    if(voiceSession!==session||session.cancelled)return;
+    if(!document.contains(field)){stopVoiceForRender(null,false);return;}
+    adoptManualEdits(session);
+    var interim="";
+    for(var i=ev.resultIndex;i<ev.results.length;i++){
+      var result=ev.results[i];
+      var transcript=result&&result[0]&&result[0].transcript?result[0].transcript:"";
+      if(result&&result.isFinal){
+        var clean=transcript.replace(/\s+/g," ").trim();
+        if(clean)session.finalText=session.finalText?
+          session.finalText+" "+clean:clean;
+      }else interim+=transcript;
+    }
+    session.interim=interim.replace(/\s+/g," ").trim();
+    writeDictation(session);
+  };
+  rec.onerror=function(ev){
+    if(voiceSession!==session||session.cancelled)return;
+    var error=ev&&ev.error?ev.error:"";
+    if(error==="aborted"||session.userStopped)return;
+    if(error==="no-speech")return; /* onend restarts while the session is open */
+    if(error==="not-allowed"||error==="service-not-allowed"){
+      if(session.everStarted){
+        /* a restart was refused: end quietly with the text kept */
+        session.userStopped=true;
+      }else{
+        session.fatalMessage="Microphone blocked";
+        session.fatalToast="Microphone access was blocked. Allow microphone "+
+          "permission for this site in your browser, or keep typing.";
+      }
+    }else if(error==="audio-capture"){
+      session.fatalMessage="No microphone found";
+      session.fatalToast="No microphone was found on this device. "+
+        "You can keep typing as normal.";
+    }else if(error==="network"){
+      session.fatalMessage="Voice typing unavailable";
+      session.fatalToast="Voice typing couldn't reach your browser's speech "+
+        "service. Check your connection, or keep typing.";
+    }else if(error==="language-not-supported"){
+      session.fatalMessage="Language not supported";
+      session.fatalToast="Voice typing doesn't support this browser's "+
+        "language yet. You can keep typing as normal.";
+    }else{
+      session.fatalMessage="Voice typing stopped";
+      session.fatalToast="Voice typing ran into a problem in this browser. "+
+        "You can keep typing as normal.";
+    }
+    /* onend normally follows an error; finish anyway if it does not */
+    session.errorTimer=setTimeout(function(){
+      if(session.fatalMessage)finishVoice(session,session.fatalMessage,session.fatalToast);
+      else finishVoice(session,"Recording stopped");
+    },800);
+  };
+  rec.onend=function(){
+    if(voiceSession!==session||session.cancelled)return;
+    if(session.fatalMessage){
+      finishVoice(session,session.fatalMessage,session.fatalToast);return;
+    }
+    if(session.userStopped||session.stopping){
+      finishVoice(session,"Recording stopped");return;
+    }
+    if(!document.contains(field)){
+      finishVoice(session,"Recording stopped");return;
+    }
+    /* Browsers end recognition after a pause (Safari especially), so
+       restart and keep dictating until the user stops it \u2014 unless it
+       is ending instantly over and over, which means it cannot run. */
+    if(Date.now()-session.startedAt<400)session.quickEnds++;
+    else session.quickEnds=0;
+    if(session.quickEnds>=4){
+      finishVoice(session,"Voice typing unavailable",
+        "Voice typing isn't working in this browser right now. "+
+        "You can keep typing as normal.");
+      return;
+    }
+    session.restartTimer=setTimeout(function(){
+      if(voiceSession!==session||session.userStopped||session.cancelled)return;
+      try{session.startedAt=Date.now();rec.start();}
+      catch(e){finishVoice(session,"Recording stopped");}
+    },200);
+  };
+  setVoiceUI(session,true);
+  setVoiceStatus(status,"Listening...",true);
+  /* start() is what asks for microphone permission, if it is needed */
+  try{rec.start();}
+  catch(e){
+    finishVoice(session,"Voice typing unavailable",
+      "Voice typing couldn't start in this browser. You can keep typing as normal.");
+  }
+}
+function wireVoiceFields(scope){
+  if(!scope)return;
+  var supported=voiceSupported();
+  Array.prototype.forEach.call(scope.querySelectorAll("[data-voice-for]"),function(btn){
+    var id=btn.getAttribute("data-voice-for");
+    var field=document.getElementById(id);
+    var wrap=btn.parentNode;
+    var status=wrap?wrap.querySelector("[data-voice-status]"):null;
+    var cancelBtn=wrap?wrap.querySelector("[data-voice-cancel]"):null;
+    var label=btn.getAttribute("data-voice-label")||"notes";
+    if(!supported){
+      btn.classList.add("unsupported");
+      btn.setAttribute("aria-disabled","true");
+      btn.title="Voice typing isn't supported in this browser. Typing works as normal.";
+    }
+    btn.addEventListener("click",function(){
+      if(!field)return;
+      if(!supported){
+        setVoiceStatus(status,"Not supported in this browser",false);
+        toast("Voice typing isn't supported in this browser. "+
+          "You can keep typing as normal.");
+        field.focus({preventScroll:true});
+        return;
+      }
+      startVoice(field,btn,status,cancelBtn,label);
+    });
+    if(cancelBtn)cancelBtn.addEventListener("click",function(){
+      if(voiceSession&&voiceSession.field===field)cancelVoice();
+    });
+    if(voiceNotice&&voiceNotice.id===id){
+      setVoiceStatus(status,voiceNotice.message,false);
+      voiceNotice=null;
+      if(voiceNoticeTimer){clearTimeout(voiceNoticeTimer);voiceNoticeTimer=null;}
+    }
+  });
+  if(!supported){
+    Array.prototype.forEach.call(scope.querySelectorAll(".voice-privacy"),function(el){
+      el.textContent="Voice typing isn't supported in this browser, so the "+
+        "microphone buttons are off. Typing works as normal \u2014 try Chrome or "+
+        "Safari for dictation.";
+    });
+  }
+}
+document.addEventListener("keydown",function(ev){
+  if(ev.key==="Escape"&&voiceSession)cancelVoice();
+});
+document.addEventListener("visibilitychange",function(){
+  if(document.hidden)stopVoice();
+});
 
 /* ---------- media intake: paste / drop / files ----------
    Pictures are shrunk for storage (12 MB in). Screen recordings and other
@@ -1951,7 +2322,8 @@ function noteEditorHTML(prefix,draft,submitLabel,showCancel){
   var html='<div><label class="lab" for="'+prefix+'-title">Title</label>'+
     '<input class="input" id="'+prefix+'-title" placeholder="Note title" value="'+esc(draft.title)+'">'+
     '<label class="lab mt" for="'+prefix+'-body">Note</label>'+
-    '<textarea class="input" id="'+prefix+'-body" rows="3" placeholder="Your trading notes…">'+esc(draft.body)+"</textarea>";
+    voiceTextareaHTML(prefix+"-body",3,"Your trading notes…",draft.body,"Note")+
+    (showCancel?"":voicePrivacyHTML());
   if(draft.images.length){
     html+='<div class="pend">'+draft.images.map(function(im,idx){
       var noun=isVideoMedia(im)?"video":"picture";
@@ -2018,6 +2390,7 @@ function wireNoteEditor(scope,draft,onSave,onCancel){
   var title=$("input.input",scope),body=$("textarea",scope);
   title.addEventListener("input",function(){draft.title=title.value;});
   body.addEventListener("input",function(){draft.body=body.value;});
+  wireVoiceFields(scope);
   Array.prototype.forEach.call(scope.querySelectorAll("[data-rm-note-img]"),function(btn){
     btn.addEventListener("click",function(){
       draft.images.splice(Number(btn.getAttribute("data-rm-note-img")),1);render();
@@ -2247,6 +2620,7 @@ function restoreWindowScroll(x,y){
   de.style.scrollBehavior=prev;
 }
 function renderForm(){
+  stopVoiceForRender("#formRoot",true);
   var root=$("#formRoot");
   var prevOverlay=$(".overlay",root);
   var prevScrollTop=prevOverlay?prevOverlay.scrollTop:0;
@@ -2294,8 +2668,8 @@ function renderForm(){
       :"")+"</div>"+
     '<div>'+selectHTML("f-narrative","Narrative",NARRATIVES,form.narrative)+
       '<label class="lab mt" for="f-narrative-note">Narrative note</label>'+
-      '<textarea class="input" id="f-narrative-note" rows="2" placeholder="Your draw on liquidity, what you expect from the higher time frame…">'+
-      esc(form.narrativeNote)+"</textarea></div>"+
+      voiceTextareaHTML("f-narrative-note",2,"Your draw on liquidity, what you expect from the higher time frame…",form.narrativeNote,"Narrative note")+
+      voicePrivacyHTML()+"</div>"+
     '<div class="grid4">'+
       '<div><label class="lab" for="f-risk">Risk %</label><input class="input mono" id="f-risk" inputmode="decimal" placeholder="1" value="'+esc(form.riskPct)+'"></div>'+
       '<div><label class="lab" for="f-sl">SL (pts)</label><input class="input mono" id="f-sl" inputmode="decimal" placeholder="50" value="'+esc(form.stopLoss)+'"></div>'+
@@ -2307,8 +2681,7 @@ function renderForm(){
       '<div><label class="lab" for="f-pnl">P/L ($)</label><input class="input mono" id="f-pnl" inputmode="decimal" placeholder="-250 or 750" value="'+esc(form.pnl)+'"></div>'+
     "</div>"+
     '<div><label class="lab" for="f-notes">Notes</label>'+
-      '<textarea class="input" id="f-notes" rows="3" placeholder="How the setup formed, what price did at the draw…">'+
-      esc(form.notes)+"</textarea></div>"+
+      voiceTextareaHTML("f-notes",3,"How the setup formed, what price did at the draw…",form.notes,"Notes")+"</div>"+
     '<div><span class="lab">Chart pictures &amp; videos</span>'+
       '<p class="hint">Copy a chart, then paste it straight into its timeframe — on '+
       "your phone, tap the paste box and Paste; on a computer, click it and press Ctrl+V (or Cmd+V). "+
@@ -2319,24 +2692,24 @@ function renderForm(){
         slotHTML("Custom","Custom charts","")+
       "</div></div>"+
     '<div><label class="lab" for="f-emotions">Emotions</label>'+
-      '<textarea class="input" id="f-emotions" rows="2" placeholder="How you felt taking and managing it">'+esc(form.emotions)+"</textarea>"+
+      voiceTextareaHTML("f-emotions",2,"How you felt taking and managing it",form.emotions,"Emotions")+
       '<div class="suggest" role="group" aria-label="Common emotions">'+
       EMOTION_THEMES.map(function(t){
         return '<button type="button" data-add-emotion="'+esc(t)+'">+ '+esc(t)+"</button>";}).join("")+
       "</div></div>"+
     '<div><label class="lab" for="f-mistakes">Mistakes</label>'+
-      '<textarea class="input" id="f-mistakes" rows="2" placeholder="What went wrong, in your words">'+esc(form.mistakes)+"</textarea>"+
+      voiceTextareaHTML("f-mistakes",2,"What went wrong, in your words",form.mistakes,"Mistakes")+
       '<div class="suggest" role="group" aria-label="Common mistakes">'+
       MISTAKE_THEMES.map(function(t){
         return '<button type="button" data-add-mistake="'+esc(t)+'">+ '+esc(t)+"</button>";}).join("")+
       "</div></div>"+
     '<div><label class="lab" for="f-review">Review</label>'+
-      '<textarea class="input" id="f-review" rows="3" placeholder="Looking back: would you take it again? What changes next time?">'+
-      esc(form.reviewNotes)+"</textarea></div>"+
+      voiceTextareaHTML("f-review",3,"Looking back: would you take it again? What changes next time?",form.reviewNotes,"Review")+"</div>"+
     '<button type="submit" class="form-save glow-button" aria-label="Save entry">Save</button>'+
     "</div></form></div>";
   root.innerHTML=html;
   wireForm();
+  wireVoiceFields(root);
   var overlay=$(".overlay",root);
   if(overlay&&prevScrollTop)overlay.scrollTop=prevScrollTop;
   restoreWindowScroll(keepX,keepY);
@@ -2761,6 +3134,7 @@ function startClock(){
 /* ---------- render + wiring ---------- */
 var lastPanelKey=null;
 function render(){
+  stopVoiceForRender("#content",false);
   var keepX=window.scrollX||0,keepY=window.scrollY||0;
   renderHeader();
   var content=$("#content");
