@@ -532,11 +532,10 @@
   .paste-wrap:focus-within{border-color:var(--accent)}
   .paste-wrap.over{border-color:var(--accent)}
   .paste-label{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
-    padding:.5rem;text-align:center;font-size:13px;line-height:1.35;color:var(--dim);pointer-events:none}
+    padding:.5rem;text-align:center;font-size:13px;font-weight:500;line-height:1.35;color:var(--dim);pointer-events:none}
   .paste-wrap:focus-within .paste-label{color:var(--text)}
-  .paste-label .desk{display:none}
-  @media (min-width:640px){.paste-label .desk{display:inline}.paste-label .mob{display:none}}
-  .paste-box{position:absolute;inset:0;overflow:hidden;border-radius:.5rem;padding:.5rem;
+  .paste-box{position:absolute;inset:0;overflow:hidden;border:none;background:transparent;
+    border-radius:.5rem;padding:.5rem;
     font-size:13px;color:transparent;caret-color:var(--accent);outline:none;min-height:0}
   .paste-box img{opacity:0}
   .file-btn{flex:1;justify-content:center;border:1px dashed var(--border);background:var(--surface-2);
@@ -1193,8 +1192,7 @@ function wirePasteBox(wrap,onFiles,onEmpty,onDropFiles){
 function pasteRowHTML(fileLabel,ariaLabel,mobileLabel,accept){
   return '<div class="paste-row">'+
     '<div class="paste-wrap">'+
-      '<span class="paste-label" aria-hidden="true"><span class="mob">Tap here, then Paste</span>'+
-      '<span class="desk">Click, then paste <span class="mono">Ctrl+V / Cmd+V</span> · or drop here</span></span>'+
+      '<span class="paste-label" aria-hidden="true">Paste image here</span>'+
       '<div class="paste-box" contenteditable="true" role="textbox" tabindex="0" aria-label="'+esc(ariaLabel)+'"></div>'+
     '</div>'+
     '<button type="button" class="file-btn" aria-label="'+esc(fileLabel)+'" data-accept="'+esc(accept||"image/png,image/jpeg,image/webp,image/gif")+'">'+
