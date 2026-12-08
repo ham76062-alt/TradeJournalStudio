@@ -589,13 +589,19 @@
     font-size:1.125rem;line-height:1}
   .voice-cancel:hover:not(:disabled){color:var(--loss);border-color:rgba(248,113,113,.55)}
   .voice-cancel[hidden]{display:none}
-  .voice-status{position:absolute;left:.625rem;bottom:.8125rem;max-width:calc(100% - 7.5rem);
-    font-size:.75rem;font-weight:600;color:var(--dim);background:rgba(6,10,16,.78);
-    border:1px solid var(--border);border-radius:999px;padding:.25rem .625rem;
-    pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .voice-status{position:absolute;left:.625rem;bottom:.5rem;max-width:calc(100% - 3.75rem);
+    font-size:.75rem;line-height:1.35;font-weight:600;color:var(--dim);background:rgba(6,10,16,.78);
+    border:1px solid var(--border);border-radius:.75rem;padding:.25rem .625rem;
+    pointer-events:none;white-space:normal;overflow-wrap:break-word}
   .voice-status.listening{color:#fca5a5;border-color:rgba(248,113,113,.5)}
   .voice-status[hidden]{display:none}
   .voice-privacy{margin-top:.4375rem;line-height:1.45}
+  .voice-lang-row{margin-top:.5rem;display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;
+    font-size:.8125rem;color:var(--dim)}
+  .voice-lang{border:1px solid var(--border);background:var(--surface);color:var(--text);
+    border-radius:999px;padding:.375rem .75rem;font-size:.8125rem;font-family:inherit;outline:none}
+  .voice-lang:focus{border-color:var(--accent)}
+  .voice-lang:disabled{opacity:.5}
   @media (prefers-reduced-motion:reduce){.voice-btn.recording{animation:none}}
   input[type="date"].input,input[type="time"].input{width:100%;min-width:0}
   /* Date and Time stack full-width on phones, side by side when there is room */
@@ -1127,9 +1133,12 @@ function toast(msg){
    native SpeechRecognition / webkitSpeechRecognition: no paid service, no
    API key, and no audio is recorded or saved by the app. Only the text
    left in the field is saved, through the existing journal saving, and it
-   stays editable before saving. Dictation appends to what is already
-   written; it never replaces it. Some browsers (Chrome) send speech to
-   their own recognition service (Google's) to produce the text, which the
+   stays editable before saving. A microphone only starts after its own
+   text box has been tapped, and dictation is cumulative: every burst is
+   committed before any restart, so later speech only ever appends to
+   what is already written; it never replaces it. Some browsers (Chrome)
+   send speech to their own recognition service (Google's) to produce
+   the text, which the
    mic tooltip and the hint under the first field in each editor say. */
 var VOICE_PRIVACY="Voice typing uses your browser's speech recognition \u2014 in Chrome, "+
   "your speech is sent to Google's service to turn it into text. No audio is saved; "+
@@ -1137,6 +1146,30 @@ var VOICE_PRIVACY="Voice typing uses your browser's speech recognition \u2014 in
 var voiceSession=null; /* the one active dictation, if any */
 var voiceNotice=null;  /* {id,message} to show on a field rebuilt by a re-render */
 var voiceNoticeTimer=null;
+/* Recognition language: English (Ghana) by default, so the recogniser
+   handles a Ghanaian accent better than the browser default would.
+   The choice is remembered on this device and used by every field. */
+var VOICE_LANG_KEY="trading-journal-voice-lang";
+var VOICE_LANGS=["en-GH","en-US","en-GB"];
+var voiceLang=(function(){
+  try{
+    var saved=localStorage.getItem(VOICE_LANG_KEY);
+    if(VOICE_LANGS.indexOf(saved)>=0)return saved;
+  }catch(e){}
+  return "en-GH";
+})();
+function setVoiceLang(lang){
+  if(VOICE_LANGS.indexOf(lang)<0)return;
+  voiceLang=lang;
+  try{localStorage.setItem(VOICE_LANG_KEY,lang);}catch(e){}
+  Array.prototype.forEach.call(
+    document.querySelectorAll("[data-voice-lang]"),function(sel){
+      sel.value=lang;
+    });
+  if(voiceSession){
+    try{voiceSession.rec.lang=lang;}catch(e){}
+  }
+}
 function speechRecognitionCtor(){
   return window.SpeechRecognition||window.webkitSpeechRecognition||null;
 }
@@ -1164,12 +1197,21 @@ function voiceTextareaHTML(id,rows,placeholder,value,label){
       '<span aria-hidden="true">\u00d7</span></button>'+
     '<button type="button" class="voice-btn" data-voice-for="'+id+'" '+
       'data-voice-label="'+esc(label)+'" aria-label="Dictate '+esc(label)+' by voice" '+
-      'aria-pressed="false" title="Dictate by voice. Tap again to stop. '+
+      'aria-pressed="false" title="Tap the text box first, then tap the microphone '+
+      'to dictate by voice. Tap again to stop. '+
       esc(VOICE_PRIVACY)+'">'+micIconSVG()+"</button></div>";
 }
 function voicePrivacyHTML(){
-  return '<p class="hint voice-privacy">Tap the microphone in a writing box to dictate '+
-    "instead of typing. "+esc(VOICE_PRIVACY)+"</p>";
+  var options=[["en-GH","English (Ghana)"],["en-US","English (US)"],
+    ["en-GB","English (UK)"]].map(function(pair){
+      return '<option value="'+pair[0]+'"'+
+        (voiceLang===pair[0]?" selected":"")+">"+pair[1]+"</option>";
+    }).join("");
+  return '<div class="voice-lang-row"><label>Voice language '+
+    '<select class="voice-lang" data-voice-lang '+
+    'aria-label="Voice typing language">'+options+"</select></label></div>"+
+    '<p class="hint voice-privacy">Tap a writing box first, then tap its '+
+    "microphone to dictate instead of typing. "+esc(VOICE_PRIVACY)+"</p>";
 }
 function dispatchVoiceInput(field){
   var ev;
@@ -1205,8 +1247,9 @@ function joinDictation(base,dictated){
   return /\s$/.test(base)?base+text:base+" "+text;
 }
 function writeDictation(session){
-  var value=joinDictation(session.base,
-    (session.finalText+" "+session.interim).trim());
+  /* Committed text is permanent; interim speech only ever previews
+     after it, so a new burst can never rewrite or delete earlier words. */
+  var value=joinDictation(session.committed,session.interim);
   session.lastValue=value;
   if(session.field.value!==value){
     session.field.value=value;
@@ -1217,16 +1260,37 @@ function writeDictation(session){
   session.field.scrollTop=session.field.scrollHeight;
 }
 /* If the user types or deletes in the field mid-dictation, keep their
-   text as the new base instead of overwriting it with the transcript. */
+   text as the new committed base instead of overwriting it. */
 function adoptManualEdits(session){
   if(session.field.value!==session.lastValue){
-    session.base=session.field.value;
-    session.finalText="";session.interim="";
+    session.committed=session.field.value;
+    session.interim="";
     session.lastValue=session.field.value;
   }
 }
+/* Make whatever is currently shown permanent and snapshot the field's
+   full content as the base the next burst appends to. Called on every
+   recognition start and every automatic restart: browsers often end a
+   run after a pause before the last words turn "final", and without
+   this that interim burst would be replaced by the next one instead
+   of the dictation continuing from where it stopped. */
+function commitDictation(session){
+  adoptManualEdits(session);
+  if(session.interim){
+    session.committed=joinDictation(session.committed,session.interim);
+    session.interim="";
+    writeDictation(session);
+  }
+  session.committed=session.field.value;
+  session.lastValue=session.field.value;
+}
 function finishVoice(session,message,toastMessage){
   if(voiceSession!==session)return;
+  /* keep any words still showing as interim; cancelling is the only
+     path that removes dictated text, and it restores the field first */
+  if(!session.cancelled&&document.contains(session.field)){
+    commitDictation(session);
+  }
   voiceSession=null;
   if(session.stopTimer)clearTimeout(session.stopTimer);
   if(session.restartTimer)clearTimeout(session.restartTimer);
@@ -1262,8 +1326,10 @@ function cancelVoice(){
   if(!session)return;
   session.cancelled=true;
   /* remove what this dictation added, unless the user typed over it */
-  if(session.field.value===session.lastValue&&session.field.value!==session.base){
-    session.field.value=session.base;
+  if(session.field.value===session.lastValue&&
+      session.field.value!==session.startValue){
+    session.field.value=session.startValue;
+    session.lastValue=session.startValue;
     dispatchVoiceInput(session.field);
   }
   try{session.rec.abort();}catch(e){}
@@ -1307,7 +1373,8 @@ function startVoice(field,btn,status,cancelBtn,label){
     return;
   }
   var session={rec:rec,field:field,btn:btn,status:status,cancelBtn:cancelBtn,
-    label:label,base:field.value,finalText:"",interim:"",lastValue:field.value,
+    label:label,startValue:field.value,committed:field.value,interim:"",
+    lastValue:field.value,
     userStopped:false,cancelled:false,stopping:false,
     fatalMessage:"",fatalToast:"",everStarted:false,startedAt:Date.now(),
     quickEnds:0,pendingStart:null,stopTimer:null,restartTimer:null,errorTimer:null};
@@ -1315,10 +1382,13 @@ function startVoice(field,btn,status,cancelBtn,label){
   rec.continuous=true;
   rec.interimResults=true;
   rec.maxAlternatives=1;
-  rec.lang=navigator.language||"en-US";
+  rec.lang=voiceLang;
   rec.onstart=function(){
     if(voiceSession!==session)return;
     session.everStarted=true;session.startedAt=Date.now();
+    /* snapshot the field's full current content as the committed base
+       this run appends to (first start and every automatic restart) */
+    commitDictation(session);
     setVoiceUI(session,true);
     setVoiceStatus(status,"Listening...",true);
   };
@@ -1331,9 +1401,10 @@ function startVoice(field,btn,status,cancelBtn,label){
       var result=ev.results[i];
       var transcript=result&&result[0]&&result[0].transcript?result[0].transcript:"";
       if(result&&result.isFinal){
+        /* final words join the committed text permanently; later
+           bursts (and restarts) append after them, never over them */
         var clean=transcript.replace(/\s+/g," ").trim();
-        if(clean)session.finalText=session.finalText?
-          session.finalText+" "+clean:clean;
+        if(clean)session.committed=joinDictation(session.committed,clean);
       }else interim+=transcript;
     }
     session.interim=interim.replace(/\s+/g," ").trim();
@@ -1363,8 +1434,9 @@ function startVoice(field,btn,status,cancelBtn,label){
         "service. Check your connection, or keep typing.";
     }else if(error==="language-not-supported"){
       session.fatalMessage="Language not supported";
-      session.fatalToast="Voice typing doesn't support this browser's "+
-        "language yet. You can keep typing as normal.";
+      session.fatalToast="Voice typing doesn't support the chosen voice "+
+        "language in this browser yet. Pick another voice language, "+
+        "or keep typing as normal.";
     }else{
       session.fatalMessage="Voice typing stopped";
       session.fatalToast="Voice typing ran into a problem in this browser. "+
@@ -1378,6 +1450,10 @@ function startVoice(field,btn,status,cancelBtn,label){
   };
   rec.onend=function(){
     if(voiceSession!==session||session.cancelled)return;
+    /* the run ended (often just a pause): commit whatever burst is
+       showing and snapshot the full field before any restart, so the
+       next words continue after these instead of replacing them */
+    if(document.contains(field))commitDictation(session);
     if(session.fatalMessage){
       finishVoice(session,session.fatalMessage,session.fatalToast);return;
     }
@@ -1400,6 +1476,9 @@ function startVoice(field,btn,status,cancelBtn,label){
     }
     session.restartTimer=setTimeout(function(){
       if(voiceSession!==session||session.userStopped||session.cancelled)return;
+      /* snapshot again right before restarting, in case the user typed
+         during the gap; the restarted run appends to this base */
+      if(document.contains(field))commitDictation(session);
       try{session.startedAt=Date.now();rec.start();}
       catch(e){finishVoice(session,"Recording stopped");}
     },200);
@@ -1428,8 +1507,58 @@ function wireVoiceFields(scope){
       btn.setAttribute("aria-disabled","true");
       btn.title="Voice typing isn't supported in this browser. Typing works as normal.";
     }
+    /* The microphone only works after its own text box has been tapped.
+       Tapping the box arms it; tapping anywhere else (the box losing
+       focus) disarms it, and tapping the mic then just says to tap the
+       box first. Pressing the mic itself blurs the box before the click
+       lands, so whether the box was active is captured on the press,
+       before that blur. Starting (or stopping) consumes the arming, so
+       the next dictation needs a fresh tap in the box. */
+    var fieldActive=false;
+    var micPressAt=0;
+    var pressWasActive=null;
+    if(field){
+      field.addEventListener("focus",function(){
+        fieldActive=true;
+        if(status&&status.textContent.indexOf("Tap the text box first")===0){
+          setVoiceStatus(status,"",false);
+        }
+      });
+      field.addEventListener("blur",function(){
+        if(Date.now()-micPressAt>1000)fieldActive=false;
+      });
+    }
+    function captureMicPress(){
+      var now=Date.now();
+      if(now-micPressAt<700&&pressWasActive!==null)return;
+      micPressAt=now;
+      pressWasActive=fieldActive||document.activeElement===field;
+    }
+    function releaseMicPress(){
+      setTimeout(function(){
+        if(pressWasActive!==null){
+          pressWasActive=null;
+          if(document.activeElement!==field)fieldActive=false;
+        }
+      },400);
+    }
+    btn.addEventListener("pointerdown",captureMicPress);
+    btn.addEventListener("mousedown",captureMicPress);
+    btn.addEventListener("touchstart",captureMicPress,{passive:true});
+    btn.addEventListener("pointerup",releaseMicPress);
+    btn.addEventListener("pointercancel",releaseMicPress);
     btn.addEventListener("click",function(){
       if(!field)return;
+      var wasActive=pressWasActive!==null?pressWasActive:
+        (fieldActive||document.activeElement===field);
+      pressWasActive=null;
+      var stoppingThis=!!(voiceSession&&voiceSession.field===field);
+      if(!stoppingThis&&!wasActive){
+        setVoiceStatus(status,
+          "Tap the text box first, then tap the microphone.",false);
+        return;
+      }
+      fieldActive=false;
       if(!supported){
         setVoiceStatus(status,"Not supported in this browser",false);
         toast("Voice typing isn't supported in this browser. "+
@@ -1447,6 +1576,11 @@ function wireVoiceFields(scope){
       voiceNotice=null;
       if(voiceNoticeTimer){clearTimeout(voiceNoticeTimer);voiceNoticeTimer=null;}
     }
+  });
+  Array.prototype.forEach.call(scope.querySelectorAll("[data-voice-lang]"),function(sel){
+    sel.value=voiceLang;
+    sel.disabled=!supported;
+    sel.addEventListener("change",function(){setVoiceLang(sel.value);});
   });
   if(!supported){
     Array.prototype.forEach.call(scope.querySelectorAll(".voice-privacy"),function(el){
