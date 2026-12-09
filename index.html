@@ -810,6 +810,28 @@
     .spotlight-dim,.torchlight{display:none}
     .auth-screen::after{display:none}
   }
+  /* footer row under the backup line: plain text, not buttons */
+  .site-footer-wrap{position:relative;margin-top:.625rem}
+  .site-footer{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem 1.25rem;
+    font-size:.8125rem;line-height:1.4;color:var(--dim)}
+  .site-footer .signature{font-weight:600}
+  .site-footer a{display:inline-flex;align-items:center;min-height:2rem;
+    color:var(--dim);text-decoration:none}
+  .site-footer a:hover{color:var(--text);text-decoration:underline;
+    text-underline-offset:.1875rem;transform:none}
+  .site-footer a:active{transform:none}
+  /* small feedback pop-up opening upward from the footer row */
+  .feedback-pop{position:absolute;left:0;bottom:calc(100% + .5rem);z-index:45;
+    width:min(22rem,100%);max-height:calc(100dvh - 8rem);overflow-y:auto;
+    border:1px solid var(--border);border-radius:var(--radius);padding:1rem;
+    background:var(--surface-strong);
+    -webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 16px 38px rgba(0,0,0,.38);
+    animation:feedback-pop-in .22s var(--ease) backwards;transform-origin:bottom left}
+  @keyframes feedback-pop-in{from{opacity:0;transform:translateY(6px) scale(.98)}
+    to{opacity:1;transform:none}}
+  .feedback-note{margin:.625rem 0 0;font-size:.875rem;color:var(--dim)}
+  .feedback-actions{margin-top:.875rem;display:flex;justify-content:flex-end;gap:.5rem}
   [hidden]{display:none!important}
 </style>
 </head>
@@ -845,6 +867,10 @@
       <button type="button" class="btn danger" id="importYes">Replace</button>
       <button type="button" class="btn" id="importNo">Cancel</button>
     </span>
+  </div>
+  <div class="site-footer-wrap">
+    <div class="site-footer" id="siteFooter"></div>
+    <div id="feedbackRoot"></div>
   </div>
 </main>
 <button type="button" class="top-btn pop-in" id="topBtn" hidden aria-label="Back to top"><span aria-hidden="true">↑</span> Top</button>
@@ -2700,6 +2726,7 @@ function renderHeader(){
   if(countsEl)countsEl.textContent=counts.trade+" trades \u00b7 "+counts.backtest+
     " backtests \u00b7 "+counts.hindsight+" hindsight";
   $("#signOutBtn").hidden=!authUser;
+  renderSiteFooter();
   updateSaveStatus();
   var tabs=[{id:"trade",label:"Trades"},{id:"lab",label:"Trading Lab"},
             {id:"calendar",label:"Calendar"},{id:"notebook",label:"Notebook"}];
@@ -5622,6 +5649,164 @@ function syncNow(mode){
   });
   return syncPromise;
 }
+/* ---------- footer: signature, admin dashboard, feedback ----------
+   Plain text under the backup line. Everyone sees the signature and
+   Feedback; only the admin account also sees Admin dashboard, which
+   opens the separate admin.html page in a new browser tab. Feedback
+   opens a small pop-up box right there for everyone. */
+var footerKey=null;
+var feedbackOpen=false,feedbackSending=false,feedbackDraft="";
+function renderSiteFooter(){
+  var el=$("#siteFooter");
+  if(!el)return;
+  var user=(typeof authUser!=="undefined")?authUser:null;
+  var key=user?(user.id+"|"+(isAdminUser(user)?"admin":"user")):"out";
+  if(key===footerKey)return;
+  footerKey=key;
+  closeFeedback(false);
+  feedbackDraft="";
+  if(!user){el.innerHTML="";return;}
+  el.innerHTML='<span class="signature">@Hamdan.nq</span>'+
+    (isAdminUser(user)
+      ?'<a href="admin.html" target="_blank" rel="noopener">Admin dashboard</a>'
+      :"")+
+    '<a href="#" id="feedbackLink" aria-haspopup="dialog" '+
+      'aria-expanded="false">Feedback</a>';
+  var link=$("#feedbackLink",el);
+  if(link)link.addEventListener("click",function(ev){
+    ev.preventDefault();
+    toggleFeedback();
+  });
+}
+function setFeedbackExpanded(){
+  var link=$("#feedbackLink");
+  if(link)link.setAttribute("aria-expanded",feedbackOpen?"true":"false");
+}
+function closeFeedback(keepDraft){
+  var field=$("#feedbackText");
+  if(keepDraft&&field)feedbackDraft=field.value;
+  if(typeof voiceSession!=="undefined"&&voiceSession&&voiceSession.field&&
+     voiceSession.field.id==="feedbackText")stopVoice();
+  feedbackOpen=false;
+  feedbackSending=false;
+  var root=$("#feedbackRoot");
+  if(root)root.innerHTML="";
+  setFeedbackExpanded();
+}
+function toggleFeedback(){
+  if(feedbackOpen){closeFeedback(true);return;}
+  var root=$("#feedbackRoot");
+  if(!root)return;
+  feedbackOpen=true;
+  root.innerHTML='<div class="feedback-pop" role="dialog" aria-label="Feedback">'+
+    '<label class="lab" for="feedbackText">Feedback</label>'+
+    voiceTextareaHTML("feedbackText",4,"Write feedback here",feedbackDraft,"feedback")+
+    voicePrivacyHTML()+
+    '<p class="feedback-note" id="feedbackNote" role="status" hidden></p>'+
+    '<div class="feedback-actions">'+
+      '<button type="button" class="btn" id="feedbackCancel">Cancel</button>'+
+      '<button type="button" class="btn primary" id="feedbackSend">Send</button>'+
+    "</div></div>";
+  setFeedbackExpanded();
+  wireVoiceFields(root);
+  var field=$("#feedbackText",root);
+  if(field)field.addEventListener("input",function(){feedbackDraft=field.value;});
+  var cancel=$("#feedbackCancel",root);
+  if(cancel)cancel.addEventListener("click",function(){closeFeedback(true);});
+  var send=$("#feedbackSend",root);
+  if(send)send.addEventListener("click",sendFeedback);
+}
+function feedbackNote(message){
+  var note=$("#feedbackNote");
+  if(!note)return;
+  note.textContent=message||"";
+  note.hidden=!message;
+}
+function feedbackTableMissing(error){
+  if(!error)return false;
+  var code=String(error.code||"");
+  var msg=String(error.message||error.details||"").toLowerCase();
+  return code==="42P01"||code==="PGRST205"||code==="PGRST204"||
+    msg.indexOf("could not find the table")!==-1||
+    (msg.indexOf("feedback")!==-1&&
+      (msg.indexOf("does not exist")!==-1||
+       msg.indexOf("schema cache")!==-1||
+       msg.indexOf("not found")!==-1));
+}
+function sendFeedback(){
+  if(feedbackSending)return;
+  var field=$("#feedbackText");
+  var message=field?field.value.trim():"";
+  if(!message){feedbackNote("Write your feedback first.");return;}
+  var user=(typeof authUser!=="undefined")?authUser:null;
+  if(!user||typeof supabaseClient==="undefined"||!supabaseClient||
+     typeof supabaseClient.from!=="function"){
+    feedbackNote("Feedback is not set up yet.");
+    return;
+  }
+  feedbackSending=true;
+  feedbackNote("");
+  var sendBtn=$("#feedbackSend"),cancelBtn=$("#feedbackCancel");
+  if(sendBtn){sendBtn.disabled=true;sendBtn.textContent="Sending…";}
+  if(cancelBtn)cancelBtn.disabled=true;
+  function done(res){
+    if(res&&res.error){
+      feedbackSending=false;
+      if(sendBtn){sendBtn.disabled=false;sendBtn.textContent="Send";}
+      if(cancelBtn)cancelBtn.disabled=false;
+      feedbackNote(feedbackTableMissing(res.error)
+        ?"Feedback is not set up yet."
+        :"Could not send feedback. Try again.");
+      return;
+    }
+    feedbackDraft="";
+    closeFeedback(false);
+    toast("Feedback sent.");
+  }
+  function failed(){
+    feedbackSending=false;
+    if(sendBtn){sendBtn.disabled=false;sendBtn.textContent="Send";}
+    if(cancelBtn)cancelBtn.disabled=false;
+    feedbackNote("Could not send feedback. Try again.");
+  }
+  var request;
+  try{
+    request=supabaseClient.from("feedback").insert({
+      user_id:user.id,
+      name:resolveDisplayName(user),
+      email:user.email||"",
+      message:message
+    });
+  }catch(e){failed();return;}
+  if(request&&typeof request.then==="function")request.then(done,failed);
+  else done(request);
+}
+document.addEventListener("keydown",function(ev){
+  if(ev.key!=="Escape"||!feedbackOpen||feedbackSending)return;
+  if(typeof voiceSession!=="undefined"&&voiceSession&&voiceSession.field&&
+     voiceSession.field.id==="feedbackText")return;
+  closeFeedback(true);
+});
+/* User directory for the admin dashboard count: record the signed-in
+   user's own row on every sign-in and sign-up. If the profiles table
+   does not exist yet this fails silently and the journal works
+   exactly as before. */
+function upsertProfile(user){
+  if(!user||!user.id||typeof supabaseClient==="undefined"||!supabaseClient||
+     typeof supabaseClient.from!=="function")return;
+  try{
+    var request=supabaseClient.from("profiles").upsert({
+      user_id:user.id,
+      name:metadataDisplayName(user),
+      email:user.email||"",
+      last_seen:new Date().toISOString()
+    },{onConflict:"user_id"});
+    if(request&&typeof request.then==="function"){
+      request.then(function(){},function(){});
+    }
+  }catch(e){}
+}
+
 /* ---------- login (Supabase Auth: sign in, create account, password reset) ---------- */
 var supabaseClient=null,authUser=null,enteredUserId=null;
 var authError="",authNotice="",authEmail="",authName="",signingIn=false,authEntered=false;
@@ -5885,6 +6070,7 @@ function hideAuth(){
   $("#authRoot").innerHTML="";
 }
 function enterApp(user){
+  upsertProfile(user);
   if(authUser&&enteredUserId===user.id){
     authUser=user;ensureVocab(user);hideAuth();render();startReminders();return;
   }
