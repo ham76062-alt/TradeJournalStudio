@@ -74,14 +74,13 @@
   }
   .users{margin-top:1.25rem;border-top:1px solid rgba(255,255,255,.09)}
   .user-row{
-    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);
-    gap:.5rem 1.125rem;align-items:baseline;
+    display:grid;grid-template-columns:minmax(0,1fr);
+    align-items:baseline;
     padding:.875rem .125rem;border-bottom:1px solid rgba(255,255,255,.07);
   }
   .user-row:last-child{border-bottom:0;padding-bottom:.125rem}
   .user-name{font-weight:700;overflow-wrap:anywhere}
   .muted{color:var(--dim)}
-  .user-email{overflow-wrap:anywhere}
   .feedback-item{padding:1.125rem 0;border-top:1px solid rgba(255,255,255,.09)}
   .feedback-item:first-of-type{border-top:0;padding-top:.125rem}
   .feedback-item:last-child{padding-bottom:.125rem}
@@ -279,11 +278,9 @@
     var list = el("div", "users");
     sorted.forEach(function (row) {
       var name = pick(row, ["name", "full_name", "display_name", "username"]);
-      var email = pick(row, ["email"]);
 
       var item = el("div", "user-row");
       item.appendChild(el("div", "user-name", name || "—"));
-      item.appendChild(el("div", "user-email muted", email || "—"));
       list.appendChild(item);
     });
     usersContent.appendChild(list);
@@ -305,13 +302,12 @@
       sender.appendChild(el("div", "sender-name", row.name || "—"));
 
       var metaParts = [];
-      if (row.email) metaParts.push(String(row.email));
       if (row.created_at) metaParts.push(formatDateTime(row.created_at));
       sender.appendChild(el("div", "sender-meta", metaParts.join(" · ") || "—"));
 
       var deleteBtn = el("button", "delete-btn", "Delete");
       deleteBtn.type = "button";
-      deleteBtn.setAttribute("aria-label", "Delete feedback from " + escapeHtml(row.name || row.email || "this sender"));
+      deleteBtn.setAttribute("aria-label", "Delete feedback from " + escapeHtml(row.name || "this sender"));
 
       deleteBtn.addEventListener("click", function () {
         deleteBtn.disabled = true;
