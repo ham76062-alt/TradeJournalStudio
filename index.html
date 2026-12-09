@@ -620,7 +620,7 @@
   .custom-tag-row{margin-top:.5rem;display:flex;gap:.5rem;flex-wrap:wrap}
   .custom-tag-row .input{flex:1 1 10rem;min-width:0}
   .custom-tag-row .btn{flex-shrink:0}
-  /* personal sequence / entry lists: plus beside the selector opens
+  /* personal trade type / entry lists: plus beside the selector opens
      a manage panel with an add row and removable chips */
   .vocab-select-row{display:flex;gap:.5rem;align-items:stretch}
   .vocab-select-row .input{flex:1;min-width:0}
@@ -760,6 +760,17 @@
     border-radius:999px;padding:.5rem 1rem;font-size:.875rem;font-weight:600}
   /* video thumbnails sit in the same grids as pictures, with a play badge */
   .media-thumb{position:relative;display:block;width:100%}
+  /* cached entries show at once; their pictures fill in as they load */
+  .media-loading{width:100%;aspect-ratio:4/3;border:1px solid var(--border);
+    border-radius:.375rem;display:flex;align-items:center;justify-content:center;
+    background:#000;color:var(--dim);font-size:.75rem}
+  .gallery-item .media-loading{border-radius:.75rem}
+  .pend .media-loading{height:5rem;aspect-ratio:auto;border-radius:.5rem}
+  @media (min-width:640px){.pend .media-loading{height:5rem}}
+  .slot .pend .media-loading{height:6rem}
+  @media (min-width:640px){.slot .pend .media-loading{height:5rem}}
+  .slot.custom .pend .media-loading{height:4rem}
+  @media (min-width:640px){.slot.custom .pend .media-loading{height:3.5rem}}
   .play-badge{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
   .play-badge i{display:flex;align-items:center;justify-content:center;width:2.5rem;height:2.5rem;
     border-radius:999px;border:1px solid rgba(232,238,244,.35);background:rgba(5,9,14,.62);
@@ -851,10 +862,14 @@
    live in Supabase under the signed-in user's account; pictures,
    videos and note files live in Cloudflare R2 (reached through the
    media Worker below), except older media still in Supabase
-   storage, which keeps loading from there. Nothing journal-shaped
-   is cached in browser storage, so nothing of one user remains on
-   a shared computer for the next. Only Supabase Auth's own session
-   token is kept by the browser, which is how sign-in persists. */
+   storage, which keeps loading from there. For speed, the signed-in
+   user's journal (entries, notes, personal lists and media
+   metadata, not media bytes) is also cached in this browser under
+   a key containing their user id, so it shows at once on sign-in
+   while fresh data loads behind it. The cache is deleted on
+   sign-out, and signing in deletes any cache that belongs to a
+   different user before anything is shown, so one user's journal
+   never appears for the next on a shared computer. */
 
 /* ================= SUPABASE CONFIG =================
    Fill these two in from your Supabase project:
@@ -892,20 +907,28 @@ var KIND_TABS=[
   {kind:"hindsight",label:"Hindsight",singular:"hindsight trade"}
 ];
 var LAB_TABS=KIND_TABS.filter(function(t){return t.kind!=="trade";});
-/* Starting lists for every account. Each signed-in user gets their own
-   editable copy (their sequences and entry criteria): they can add
-   their own words and remove presets, and their lists never touch
-   anyone else's. The admin and new users alike start from these. */
+/* Built-in strategy words. Only the admin account starts from these
+   lists and keeps them; every other account starts with empty Trade
+   type and entries lists and adds its own words with the + button.
+   These are also the exact words stripped once from a non-admin
+   account's saved lists when they load (see normalizeVocab). */
 var PRESET_SEQUENCES=["Soup Sequence","Soup Sequence Fail","Reversal Sequence","Reversal Sequence Failed","Continuation"];
 var PRESET_ENTRY_TAGS=["Turtle Soup","SMT","Displacement","Displacement Disrespect","Rebalance","Rebalance Failed","BPR","IFVG","Discreation"];
 
 /* ---------- personal strategy vocabulary ----------
-   One list of trade types (sequences) and one of entry criteria per
-   account, stored only in the account itself (Supabase Auth user
-   metadata, key "tradeVocab") — never in browser storage. A list
-   the user has never edited has updatedAt 0 and is not pushed: it
-   is just the presets plus any custom words already on their
-   saved trades. */
+   One list of trade types and one of entry criteria per account,
+   stored in the account itself (Supabase Auth user metadata, key
+   "tradeVocab") and in that user's local journal cache (see below).
+   A list the user has never edited has updatedAt 0 and is not
+   pushed: for the admin it is the presets plus any custom words
+   already on their saved trades; for everyone else it is just
+   those custom words, so a fresh account starts empty. A non-admin
+   list saved before the presets were removed is cleaned once on
+   load — the exact preset words come out, words the user added
+   themselves stay — and the cleaned list is saved back with
+   presetsRemoved set, so a word that user later adds themselves,
+   even one spelled like a preset, is never stripped again. Words
+   already saved on trades are never touched by any of this. */
 var VOCAB_KEY_PREFIX="trading-journal-vocab:"; /* legacy local key, cleared on sight */
 var VOCAB_MAX_ITEMS=60,VOCAB_MAX_LENGTH=40;
 var vocab=null; /* {userId,sequences,entryTags,updatedAt} for the signed-in user */
@@ -925,12 +948,29 @@ function cleanVocabList(list){
   });
   return out;
 }
-function normalizeVocab(raw){
+function isPresetVocabWord(kind,word){
+  var presets=kind==="sequences"?PRESET_SEQUENCES:PRESET_ENTRY_TAGS;
+  return presets.some(function(p){
+    return p.toLowerCase()===String(word).trim().toLowerCase();});
+}
+function normalizeVocab(raw,stripPresets){
   if(!raw||typeof raw!=="object")return null;
   var sequences=cleanVocabList(raw.sequences);
   var entryTags=cleanVocabList(raw.entryTags);
   if(sequences===null||entryTags===null)return null;
+  /* Non-admin lists saved before the presets were removed lose the
+     exact preset words here; their own words stay. Once a list
+     carries presetsRemoved it is never stripped again. */
+  var needsPresetCleanup=!!stripPresets&&raw.presetsRemoved!==true;
+  if(needsPresetCleanup){
+    sequences=sequences.filter(function(w){
+      return !isPresetVocabWord("sequences",w);});
+    entryTags=entryTags.filter(function(w){
+      return !isPresetVocabWord("entryTags",w);});
+  }
   return {sequences:sequences,entryTags:entryTags,
+    presetsRemoved:raw.presetsRemoved===true||needsPresetCleanup,
+    needsPresetCleanup:needsPresetCleanup,
     updatedAt:typeof raw.updatedAt==="number"&&isFinite(raw.updatedAt)?raw.updatedAt:0};
 }
 function derivedVocabWords(){
@@ -955,21 +995,25 @@ function derivedVocabWords(){
   });
   return {sequences:sequences,entryTags:entryTags};
 }
-function defaultVocab(userId){
+function defaultVocab(user){
   /* Only derive from trades already loaded for this account. At
-     sign-in nothing is loaded yet, so this is just the presets;
-     after the pull, mergeDerivedVocab folds in custom words from
-     the user's own trades. */
+     sign-in nothing is loaded yet, so this is the presets for the
+     admin and empty for everyone else; after the pull,
+     mergeDerivedVocab folds in custom words from the user's own
+     trades (preset words on trades never join a non-admin list). */
   var derived={sequences:[],entryTags:[]};
-  if(typeof state!=="undefined"&&state&&state.sync&&state.sync.userId===userId){
+  if(typeof state!=="undefined"&&state&&state.sync&&state.sync.userId===user.id){
     derived=derivedVocabWords();
   }
-  return {userId:userId,
-    sequences:PRESET_SEQUENCES.concat(derived.sequences),
-    entryTags:PRESET_ENTRY_TAGS.concat(derived.entryTags),updatedAt:0};
+  var admin=isAdminUser(user);
+  return {userId:user.id,
+    sequences:(admin?PRESET_SEQUENCES:[]).concat(derived.sequences),
+    entryTags:(admin?PRESET_ENTRY_TAGS:[]).concat(derived.entryTags),
+    presetsRemoved:!admin,updatedAt:0};
 }
 function remoteVocab(user){
-  return user&&user.user_metadata?normalizeVocab(user.user_metadata.tradeVocab):null;
+  return user&&user.user_metadata?
+    normalizeVocab(user.user_metadata.tradeVocab,!isAdminUser(user)):null;
 }
 function ensureVocab(user){
   user=user||currentUser();
@@ -977,13 +1021,22 @@ function ensureVocab(user){
   if(vocab&&vocab.userId===user.id)return vocab;
   var remote=remoteVocab(user);
   vocab=remote?{userId:user.id,sequences:remote.sequences,
-    entryTags:remote.entryTags,updatedAt:remote.updatedAt}:defaultVocab(user.id);
+    entryTags:remote.entryTags,presetsRemoved:remote.presetsRemoved,
+    /* A cleaned list is newer than the saved one it came from, so
+       the push below saves it back to the account. */
+    updatedAt:remote.needsPresetCleanup?
+      Math.max(Date.now(),remote.updatedAt+1):remote.updatedAt}
+    :defaultVocab(user);
+  if(remote&&remote.needsPresetCleanup){
+    writeJournalCache();
+    scheduleVocabPush();
+  }
   return vocab;
 }
 function vocabList(kind){
   var v=ensureVocab();
   if(v)return v[kind].slice();
-  return (kind==="sequences"?PRESET_SEQUENCES:PRESET_ENTRY_TAGS).slice();
+  return [];
 }
 function vocabSequences(){return vocabList("sequences");}
 function vocabEntryTags(){return vocabList("entryTags");}
@@ -991,7 +1044,11 @@ function setVocabList(kind,list){
   var user=currentUser();
   if(!user||!ensureVocab(user))return false;
   vocab[kind]=cleanVocabList(list)||[];
+  /* A non-admin editing their own list keeps every word in it,
+     including one they typed that is spelled like a preset. */
+  if(!isAdminUser(user))vocab.presetsRemoved=true;
   vocab.updatedAt=Date.now();
+  writeJournalCache();
   scheduleVocabPush();
   return true;
 }
@@ -1027,7 +1084,8 @@ function pushVocab(){
   if(vocabPushInFlight){vocabPushQueued=true;return Promise.resolve();}
   vocabPushInFlight=true;
   var snapshot={sequences:vocab.sequences.slice(),
-    entryTags:vocab.entryTags.slice(),updatedAt:vocab.updatedAt};
+    entryTags:vocab.entryTags.slice(),
+    presetsRemoved:vocab.presetsRemoved===true,updatedAt:vocab.updatedAt};
   var data={tradeVocab:snapshot};
   var name=typeof resolveDisplayName==="function"?resolveDisplayName(user):"";
   if(name)data.name=name; /* keep the display name whatever the merge does */
@@ -1146,11 +1204,14 @@ function seedNotes(){
   });
 }
 
-/* ---------- state (memory only; the account is the store) ----------
-   Entries and notes exist in this tab's memory while signed in and
-   in Supabase under the user's account; their media sits in R2 (or,
-   for older items, Supabase storage). Nothing journal-shaped is
-   written to IndexedDB or local storage. */
+/* ---------- state (the account is the store; this PC caches) ----------
+   Entries and notes live in Supabase under the user's account;
+   their media sits in R2 (or, for older items, Supabase storage).
+   A copy of the signed-in user's journal is cached in this browser
+   (local storage, keyed by user id) purely so it can show at once
+   on sign-in instead of after a fresh download. Supabase stays the
+   source of truth: every change pushes there, and the cache is
+   refreshed from there in the background. */
 function emptySync(){
   return {userId:null,lastSyncAt:null,hashes:{entries:{},notes:{}},
     deletedEntries:[],deletedNotes:[],aotSeededUserId:null};
@@ -1161,6 +1222,15 @@ var state={entries:[],notes:[],sync:emptySync()};
    (or switching account) revokes them all: nothing of the previous
    user's media stays reachable on a shared computer. */
 var mediaObjectUrls={};
+/* In-flight / finished media downloads by storage path, shared by
+   the background refresh and cached-media loading so each picture
+   is fetched once. Cleared with the journal on sign-out. */
+var mediaSrcCache={};
+var mediaHydrateTimer=null;
+/* Whose journal is actually loaded in memory (from cache or a
+   finished sync). Guards the cache against being overwritten with
+   an empty journal before the first load lands. */
+var journalStateLoadedFor=null;
 function registerMediaObjectUrl(url){
   if(url)mediaObjectUrls[url]=true;
   return url;
@@ -1204,7 +1274,7 @@ function normalizeState(){
     if(n.notebook!=="main"&&n.notebook!=="second")n.notebook="second";
   });
 }
-/* Older versions cached the journal in this browser. Remove any
+/* Older versions cached the journal under unkeyed names. Remove any
    residual copy (and the old display-name / voice / vocab keys) so
    nothing of a previous user survives on a shared computer. The
    Supabase Auth session token is left alone: it is how sign-in
@@ -1224,11 +1294,185 @@ function clearResidualLocalJournal(){
     if(window.indexedDB)indexedDB.deleteDatabase("hamdannq-trading-journal");
   }catch(e){}
 }
+
+/* ---------- per-user journal cache (this browser only) ----------
+   One cache entry per user id: entries, notes, sync bookkeeping
+   (hashes, pending deletions) and the personal lists. Media bytes
+   are NOT cached for anything already stored in R2/Supabase: only
+   its metadata (storage path, name, type) is kept, and the bytes
+   load again from storage as before. A not-yet-uploaded picture's
+   data URL is kept when it fits, so an edit made just before
+   closing the tab is not lost. Privacy rules, no exceptions:
+   - signing in deletes every cache that is not the signing-in
+     user's, before anything is shown (covers closing the browser
+     without signing out);
+   - signing out deletes the cache completely. */
+var JOURNAL_CACHE_PREFIX="trade-journal-cache:v1:";
+function journalCacheKey(userId){return JOURNAL_CACHE_PREFIX+userId;}
+function purgeJournalCaches(exceptUserId){
+  try{
+    var keep=exceptUserId?journalCacheKey(exceptUserId):null,keys=[];
+    for(var i=0;i<localStorage.length;i++)keys.push(localStorage.key(i));
+    keys.forEach(function(k){
+      if(k&&k.indexOf(JOURNAL_CACHE_PREFIX)===0&&k!==keep){
+        localStorage.removeItem(k);
+      }
+    });
+  }catch(e){}
+}
+function cachedMediaCopy(item,keepDataUrls){
+  var copy={};
+  Object.keys(item).forEach(function(k){copy[k]=item[k];});
+  /* Stored media reloads from R2/Supabase; blob URLs die with the
+     tab anyway. Only unsynced data URLs may stay, size permitting. */
+  if(copy.storagePath||!/^data:/.test(copy.src||"")||!keepDataUrls){
+    copy.src="";
+  }
+  return copy;
+}
+function journalCachePayload(user,keepDataUrls){
+  var notes=state.notes;
+  if(adminConfigured()&&!isAdminUser(user)){
+    notes=notes.filter(function(n){return n.notebook!=="main";});
+  }
+  return {v:1,userId:user.id,savedAt:Date.now(),
+    entries:state.entries.map(function(e){
+      var copy={};Object.keys(e).forEach(function(k){copy[k]=e[k];});
+      copy.images=(e.images||[]).map(function(im){
+        return cachedMediaCopy(im,keepDataUrls);});
+      return copy;
+    }),
+    notes:notes.map(function(n){
+      var copy={};Object.keys(n).forEach(function(k){copy[k]=n[k];});
+      copy.images=(n.images||[]).map(function(im){
+        return cachedMediaCopy(im,keepDataUrls);});
+      copy.files=(n.files||[]).map(function(f){
+        return cachedMediaCopy(f,keepDataUrls);});
+      return copy;
+    }),
+    sync:{userId:state.sync.userId,lastSyncAt:state.sync.lastSyncAt,
+      hashes:state.sync.hashes,
+      deletedEntries:state.sync.deletedEntries,
+      deletedNotes:state.sync.deletedNotes,
+      aotSeededUserId:state.sync.aotSeededUserId},
+    vocab:(vocab&&vocab.userId===user.id)
+      ?{sequences:vocab.sequences.slice(),
+        entryTags:vocab.entryTags.slice(),
+        presetsRemoved:vocab.presetsRemoved===true,
+        updatedAt:vocab.updatedAt}
+      :null};
+}
+function writeJournalCache(){
+  var user=currentUser();
+  if(!user||!user.id)return;
+  if(state.sync&&state.sync.userId&&state.sync.userId!==user.id)return;
+  /* Never overwrite a good cache with the empty journal that exists
+     before the first load of a session has landed. */
+  if(journalStateLoadedFor!==user.id&&!state.entries.length&&
+     !state.notes.length&&!(state.sync&&state.sync.userId===user.id))return;
+  var key=journalCacheKey(user.id);
+  try{
+    var text=JSON.stringify(journalCachePayload(user,true));
+    if(text.length>3500000){
+      text=JSON.stringify(journalCachePayload(user,false));
+    }
+    localStorage.setItem(key,text);
+  }catch(e){
+    try{
+      localStorage.setItem(key,
+        JSON.stringify(journalCachePayload(user,false)));
+    }catch(e2){
+      /* No room even without picture data: drop the cache rather
+         than leave a stale one that could resurrect old entries. */
+      try{localStorage.removeItem(key);}catch(e3){}
+    }
+  }
+}
+function sanitizeCachedMedia(list){
+  if(!Array.isArray(list))return [];
+  return list.filter(function(item){
+    return item&&typeof item==="object"&&item.id;
+  }).map(function(item){
+    if(!/^data:/.test(item.src||""))item.src="";
+    return item;
+  });
+}
+function restoreJournalCache(user){
+  if(!user||!user.id)return false;
+  /* A different user's leftover cache goes before anything shows. */
+  purgeJournalCaches(user.id);
+  var raw=null;
+  try{raw=localStorage.getItem(journalCacheKey(user.id));}catch(e){}
+  if(!raw)return false;
+  var data=null;
+  try{data=JSON.parse(raw);}catch(e){}
+  if(!data||data.v!==1||data.userId!==user.id||
+     !Array.isArray(data.entries)||!Array.isArray(data.notes)){
+    try{localStorage.removeItem(journalCacheKey(user.id));}catch(e){}
+    return false;
+  }
+  var entries=data.entries.filter(function(e){
+    return e&&typeof e==="object"&&e.id;});
+  var notes=data.notes.filter(function(n){
+    return n&&typeof n==="object"&&n.id;});
+  entries.forEach(function(e){e.images=sanitizeCachedMedia(e.images);});
+  notes.forEach(function(n){
+    n.images=sanitizeCachedMedia(n.images);
+    n.files=sanitizeCachedMedia(n.files);
+  });
+  if(adminConfigured()&&!isAdminUser(user)){
+    notes=notes.filter(function(n){return n.notebook!=="main";});
+  }
+  var sync=(data.sync&&typeof data.sync==="object")?data.sync:{};
+  var hashes=(sync.hashes&&typeof sync.hashes==="object")?sync.hashes:{};
+  state={entries:entries,notes:notes,sync:{
+    userId:sync.userId===user.id?user.id:null,
+    lastSyncAt:typeof sync.lastSyncAt==="number"?sync.lastSyncAt:null,
+    hashes:{
+      entries:(hashes.entries&&typeof hashes.entries==="object")
+        ?hashes.entries:{},
+      notes:(hashes.notes&&typeof hashes.notes==="object")
+        ?hashes.notes:{}},
+    deletedEntries:Array.isArray(sync.deletedEntries)
+      ?sync.deletedEntries.filter(function(id){
+        return typeof id==="string"||typeof id==="number";}):[],
+    deletedNotes:Array.isArray(sync.deletedNotes)
+      ?sync.deletedNotes.filter(function(id){
+        return typeof id==="string"||typeof id==="number";}):[],
+    aotSeededUserId:sync.aotSeededUserId===user.id?user.id:null}};
+  normalizeState();
+  journalStateLoadedFor=user.id;
+  /* Personal lists: the account copy normally wins, but a newer
+     cached edit (one whose push never landed) is kept and retried. */
+  var cachedVocab=normalizeVocab(data.vocab,!isAdminUser(user));
+  var remote=remoteVocab(user);
+  if(cachedVocab&&(!remote||cachedVocab.updatedAt>remote.updatedAt)){
+    vocab={userId:user.id,sequences:cachedVocab.sequences,
+      entryTags:cachedVocab.entryTags,
+      presetsRemoved:cachedVocab.presetsRemoved,
+      /* A cleaned cached list is newer than the one it came from,
+         so it is written back to the cache and pushed to the
+         account below. */
+      updatedAt:cachedVocab.needsPresetCleanup?
+        Math.max(Date.now(),cachedVocab.updatedAt+1):cachedVocab.updatedAt};
+    if(vocab.updatedAt>0)scheduleVocabPush();
+    if(cachedVocab.needsPresetCleanup)writeJournalCache();
+  }
+  return true;
+}
+
 /* Wipe everything of the current user from this tab: entries, notes,
-   media, personal lists, drafts, filters and any residual local
-   cache. Runs on sign-out and before a different user enters. */
-function clearJournalState(){
+   media, personal lists, drafts and filters. Local caches are
+   deleted too, except optionally the cache of the user who is
+   signing in (keepCacheForUserId), which is about to be restored;
+   every other user's cache is always deleted. Runs on sign-out
+   (no exception: the cache goes completely) and before a
+   different user enters. */
+function clearJournalState(keepCacheForUserId){
   revokeMediaObjectUrls();
+  mediaSrcCache={};
+  if(mediaHydrateTimer){clearTimeout(mediaHydrateTimer);mediaHydrateTimer=null;}
+  journalStateLoadedFor=null;
   state={entries:[],notes:[],sync:emptySync()};
   vocab=null;
   form=null;noteDraft=null;pendingImport=null;
@@ -1249,6 +1493,7 @@ function clearJournalState(){
   if(typeof lastSyncError!=="undefined")lastSyncError=null;
   if(typeof aotFlagAttemptedFor!=="undefined")aotFlagAttemptedFor=null;
   clearResidualLocalJournal();
+  purgeJournalCaches(keepCacheForUserId||null);
   ["formRoot","lightboxRoot","toastRoot","reminderRoot"].forEach(function(id){
     var el=document.getElementById(id);
     if(el)el.innerHTML="";
@@ -1257,10 +1502,12 @@ function clearJournalState(){
   if(importConfirm)importConfirm.hidden=true;
   document.body.style.overflow="";
 }
-/* Saving means pushing to the account. There is no local copy to fall
-   back on: if the push fails the change stays in memory and sync
-   retries while the user is signed in. */
+/* Saving means updating this user's local cache at once and pushing
+   to the account, which stays the source of truth. If the push
+   fails, sync retries while the user is signed in, and the cache
+   holds the change for the next sign-in. */
 function persist(skipSync){
+  writeJournalCache();
   if(!skipSync)syncNow("push");
 }
 
@@ -1951,6 +2198,11 @@ function processMediaFile(file){
 /* Thumbnail markup shared by every media grid: pictures as before, videos
    as a muted first frame with a play badge, tap opens the lightbox. */
 function mediaThumbHTML(item,label){
+  if(!item.src){
+    /* Cached entry, picture still loading from storage. */
+    return '<span class="media-loading" role="img" aria-label="'+
+      esc(label)+' (loading)">Loading…</span>';
+  }
   if(isVideoMedia(item)){
     return '<video src="'+item.src+'" preload="metadata" muted playsinline '+
       'aria-label="'+esc(label)+'"></video>'+
@@ -2495,8 +2747,8 @@ function renderHeader(){
   $("#logBtn").textContent="+ Log a "+(kind===null?"trade":kindInfo(kind).singular);
 }
 
-/* Filter choices: the user's own sequence list, plus any sequence
-   saved on these entries that is no longer in the list, so old
+/* Filter choices: the user's own trade type list, plus any trade
+   type saved on these entries that is no longer in the list, so old
    entries can always be found by the word they were saved with. */
 function sequenceFilterOptions(scoped){
   var options=vocabSequences();
@@ -2524,7 +2776,7 @@ function journalView(kind){
     equitySVG(stats)+"</section>";
   if(scoped.length===0){
     html+='<section class="empty" data-reveal><h2>No '+info.label.toLowerCase()+" logged yet</h2>"+
-      "<p>Log the sequence, SL, TP, outcome, mistakes and emotions while the trade is fresh. "+
+      "<p>Log the trade type, SL, TP, outcome, mistakes and emotions while the trade is fresh. "+
       "Your win rate, average R:R and P/L build up from what you log here.</p>"+
       '<button type="button" class="btn-accent" data-act="new-entry">Log your first '+info.singular+"</button></section>";
     return html;
@@ -2549,8 +2801,8 @@ function journalView(kind){
     '<div class="selrow"><select class="input" id="outcomeFilter" aria-label="Filter by outcome">'+
       '<option value="">All outcomes</option>'+
       OUTCOMES.map(function(o){return '<option value="'+o+'"'+(ui.outcomeFilter===o?" selected":"")+">"+o+"</option>";}).join("")+
-    '</select><select class="input" id="typeFilter" aria-label="Filter by sequence">'+
-      '<option value="">All sequences</option>'+
+    '</select><select class="input" id="typeFilter" aria-label="Filter by trade type">'+
+      '<option value="">All trade types</option>'+
       sequenceFilterOptions(scoped).map(function(t){return '<option value="'+esc(t)+'"'+(ui.typeFilter===t?" selected":"")+">"+esc(t)+"</option>";}).join("")+
     "</select></div></div>"+
     '<div id="entryListWrap">'+entryListHTML(kind)+"</div>";
@@ -3039,7 +3291,7 @@ function galleryItems(){
       entry.kind==="backtest"?"Backtest":"Hindsight";
     var when=new Date(entry.date+"T"+(entry.time||"00:00")+":00").getTime();
     (entry.images||[]).forEach(function(im,idx){
-      if(!im||!im.src)return;
+      if(!im||(!im.src&&!im.storagePath))return;
       var slot=im.timeframe==="Custom"?(im.label||"Custom"):im.timeframe;
       var tf=TIMEFRAMES.filter(function(t){return t.value===im.timeframe;})[0];
       if(tf)slot=tf.label;
@@ -3054,7 +3306,7 @@ function galleryItems(){
   state.notes.forEach(function(note){
     if(note.notebook==="main"&&!isAdmin())return;
     (note.images||[]).forEach(function(im,idx){
-      if(!im||!im.src)return;
+      if(!im||(!im.src&&!im.storagePath))return;
       var noteDate=new Date(note.createdAt);
       var dateLabel=isNaN(noteDate.getTime())?"":noteDate.toLocaleDateString("en-GB",
         {day:"numeric",month:"short",year:"numeric"});
@@ -3143,11 +3395,12 @@ function noteCardHTML(note,noteIndex){
       var row='<li class="note-file" data-note-file="'+f.id+'"><div class="note-file-row">'+
         '<span class="file-type mono">'+esc(fileTypeLabel(f.name,f.fileType))+"</span>"+
         '<span class="file-name">'+esc(f.name||"file")+"</span>"+
-        (isPdf?'<button type="button" class="file-act" data-act="view-pdf" data-id="'+f.id+
+        (isPdf&&f.src?'<button type="button" class="file-act" data-act="view-pdf" data-id="'+f.id+
           '" aria-expanded="'+viewing+'" aria-label="'+(viewing?"Hide ":"View ")+esc(f.name||"PDF")+'">'+
           (viewing?"Hide":"View")+"</button>":"")+
-        '<a class="file-act" href="'+f.src+'" download="'+esc(f.name||"file")+
-          '" aria-label="Download '+esc(f.name||"file")+'">Download</a></div>';
+        (f.src?'<a class="file-act" href="'+f.src+'" download="'+esc(f.name||"file")+
+          '" aria-label="Download '+esc(f.name||"file")+'">Download</a>'
+          :'<span class="file-act" aria-disabled="true">Loading…</span>')+"</div>";
       if(isPdf&&viewing){
         row+='<iframe class="pdf-frame" data-pdf-frame src="'+f.src+'" title="'+esc(f.name||"PDF")+'"></iframe>';
       }
@@ -3577,7 +3830,7 @@ function renderForm(){
       selectHTML("f-account","Account",ACCOUNTS,form.account)+
     "</div>"+
     selectHTML("f-macro","Macro",MACROS,form.macro)+
-    '<div><label class="lab" for="f-type">Sequence / Trade type</label>'+
+    '<div><label class="lab" for="f-type">Trade type</label>'+
       '<div class="vocab-select-row"><select class="input" id="f-type">'+
       sequenceOptionsHTML()+"</select>"+
       '<button type="button" class="plus-btn" id="sequencesVocabPlus" '+
@@ -4451,6 +4704,14 @@ updateTopBtn();
 
 /* ---------- backup export / import ---------- */
 $("#exportBtn").addEventListener("click",function(){
+  var mediaStillLoading=state.entries.concat(state.notes).some(function(item){
+    return (item.images||[]).concat(item.files||[]).some(function(f){
+      return f.storagePath&&!f.src;});
+  });
+  if(mediaStillLoading){
+    toast("Pictures are still loading. Try the backup again in a moment.");
+    return;
+  }
   var exportNotes=(adminConfigured()&&!isAdmin())?
     state.notes.filter(function(n){return n.notebook!=="main";}):state.notes;
   /* Media shown through blob object URLs is written into the backup
@@ -4469,7 +4730,8 @@ $("#exportBtn").addEventListener("click",function(){
   Promise.all(conversions).then(function(){
     var blob=new Blob([JSON.stringify({app:"hamdannq-trading-journal",version:1,
       exportedAt:new Date().toISOString(),entries:entriesCopy,notes:notesCopy,
-      tradeVocab:{sequences:vocabSequences(),entryTags:vocabEntryTags()}},null,2)],
+      tradeVocab:{sequences:vocabSequences(),entryTags:vocabEntryTags(),
+        presetsRemoved:!!(vocab&&vocab.presetsRemoved===true)}},null,2)],
       {type:"application/json"});
     var a=document.createElement("a");
     a.href=URL.createObjectURL(blob);
@@ -4520,11 +4782,12 @@ $("#importYes").addEventListener("click",function(){
         aotSeededUserId:oldSync.aotSeededUserId||null}};
     imported.entries.forEach(function(e){stripRemoteMeta(e);});
     imported.notes.forEach(function(n){stripRemoteMeta(n);});
-    var importedVocab=normalizeVocab(pendingImport.tradeVocab);
+    var importedVocab=normalizeVocab(pendingImport.tradeVocab,!isAdmin());
     state=imported;normalizeState();
     if(importedVocab&&authUser){
       vocab={userId:authUser.id,sequences:importedVocab.sequences,
-        entryTags:importedVocab.entryTags,updatedAt:Date.now()};
+        entryTags:importedVocab.entryTags,
+        presetsRemoved:importedVocab.presetsRemoved,updatedAt:Date.now()};
       scheduleVocabPush();
     }
     pendingImport=null;persist();render();toast("Backup imported.");
@@ -4545,8 +4808,9 @@ $("#importNo").addEventListener("click",function(){
    storage_path has no prefix point into the private Supabase
    storage buckets journal-images / note-files and still load and
    delete from there. Every change pushes back the same way. In
-   memory, remote row ids are kept on items as remoteId; nothing
-   is cached in the browser. */
+   memory, remote row ids are kept on items as remoteId. The local
+   cache (above) mirrors this data for a fast sign-in; this sync
+   is what keeps it honest. */
 var syncInFlight=false,syncQueuedMode=null,syncTimer=null,syncPromise=null;
 var syncing=false,lastSyncError=null,lastSyncToastAt=0;
 function updateSaveStatus(){
@@ -4578,26 +4842,26 @@ function entryContent(e){
   return [e.kind,e.date,e.time,e.instrument,e.account,e.side,e.tradeType,e.entryTags,
     e.narrative,e.narrativeNote,e.macro,e.riskPct,e.stopLoss,e.takeProfit,e.rr,
     e.outcome,e.pnl,e.notes,e.mistakes,e.emotions,e.reviewNotes,
-    (e.images||[]).map(function(im){return [im.id,im.timeframe||"",im.label||"",im.src,
-      im.name||"",im.fileType||"",!!im.isVideo];})];
+    (e.images||[]).map(function(im){return [im.id,im.timeframe||"",im.label||"",
+      im.storagePath||im.src,im.name||"",im.fileType||"",!!im.isVideo];})];
 }
 function noteContent(n){
   return [n.notebook,n.title,n.body,n.createdAt,n.updatedAt,
-    (n.images||[]).map(function(im){return [im.id,im.src,im.name||"",im.fileType||"",!!im.isVideo];}) ,
-    (n.files||[]).map(function(f){return [f.id,f.src,f.name||"",f.fileType||"",!!f.isImage];})];
+    (n.images||[]).map(function(im){return [im.id,im.storagePath||im.src,im.name||"",im.fileType||"",!!im.isVideo];}) ,
+    (n.files||[]).map(function(f){return [f.id,f.storagePath||f.src,f.name||"",f.fileType||"",!!f.isImage];})];
 }
 function entryHash(e){return hashString(JSON.stringify(entryContent(e)));}
 function noteHash(n){return hashString(JSON.stringify(noteContent(n)));}
 function entrySignature(e){
   var c=entryContent(e).slice();
-  c[c.length-1]=(e.images||[]).map(function(im){return [im.timeframe||"",im.label||"",im.src,
-    im.fileType||"",!!im.isVideo];});
+  c[c.length-1]=(e.images||[]).map(function(im){return [im.timeframe||"",im.label||"",
+    im.storagePath||im.src,im.fileType||"",!!im.isVideo];});
   return JSON.stringify(c);
 }
 function noteSignature(n){
   return JSON.stringify([n.notebook,n.title,n.body,
-    (n.images||[]).map(function(im){return [im.src,im.fileType||"",!!im.isVideo];}),
-    (n.files||[]).map(function(f){return [f.name||"",f.src];})]);
+    (n.images||[]).map(function(im){return [im.storagePath||im.src,im.fileType||"",!!im.isVideo];}),
+    (n.files||[]).map(function(f){return [f.name||"",f.storagePath||f.src];})]);
 }
 var seedNoteKeys=null;
 function isUnchangedSeedNote(n){
@@ -4927,37 +5191,118 @@ function processTombstones(){
       return drain(state.sync.deletedNotes,"notes","note_files","note-files","note_id");
     });
 }
-function pullRemote(){
-  var cache={};
-  state.entries.forEach(function(e){(e.images||[]).forEach(function(im){
-    if(im.storagePath&&im.src){
-      cache[im.storagePath]={src:im.src,fileType:im.fileType||mimeFromSrc(im.src)};
-    }});});
-  state.notes.forEach(function(n){
-    (n.images||[]).concat(n.files||[]).forEach(function(f){
-      if(f.storagePath&&f.src){
-        cache[f.storagePath]={src:f.src,fileType:f.fileType||mimeFromSrc(f.src)};
-      }});
-  });
-  /* R2 media is fetched through the Worker with the user's token
-     and shown via a blob object URL; legacy media still downloads
-     from its Supabase bucket exactly as before. */
-  function srcFor(bucket,path){
-    if(cache[path])return Promise.resolve(cache[path]);
-    if(isR2Path(path)){
-      return downloadMediaFromR2(path).then(function(blob){
-        if(!blob)throw new Error("A synced file could not be downloaded.");
-        return {src:registerMediaObjectUrl(URL.createObjectURL(blob)),
-          fileType:blob.type||""};
-      });
+/* Run async jobs a few at a time, results in input order. Media
+   used to download strictly one-by-one, which was most of the
+   sign-in delay; four at once is fast without flooding the link. */
+function mapWithLimit(items,limit,fn){
+  return new Promise(function(resolve,reject){
+    var results=new Array(items.length),next=0,active=0,done=0;
+    if(!items.length){resolve(results);return;}
+    function launch(){
+      while(active<limit&&next<items.length){
+        (function(index){
+          active++;
+          Promise.resolve().then(function(){return fn(items[index],index);})
+          .then(function(result){
+            results[index]=result;active--;done++;
+            if(done===items.length)resolve(results);
+            else launch();
+          },reject);
+        })(next++);
+      }
     }
-    return sbData(supabaseClient.storage.from(bucket).download(path))
+    launch();
+  });
+}
+/* The bytes behind a stored media path, fetched once per tab and
+   shared by the background refresh and cached-media loading. R2
+   media comes through the Worker with the user's token and shows
+   via a blob object URL; legacy media downloads from its Supabase
+   bucket exactly as before. */
+function fetchStoredMediaSrc(bucket,path){
+  var key=bucket+"\n"+path;
+  if(mediaSrcCache[key])return mediaSrcCache[key];
+  var promise;
+  if(isR2Path(path)){
+    promise=downloadMediaFromR2(path).then(function(blob){
+      if(!blob)throw new Error("A synced file could not be downloaded.");
+      return {src:registerMediaObjectUrl(URL.createObjectURL(blob)),
+        fileType:blob.type||""};
+    });
+  }else{
+    promise=sbData(supabaseClient.storage.from(bucket).download(path))
       .then(function(blob){
         if(!blob)throw new Error("A synced file could not be downloaded.");
         return blobToDataUrl(blob).then(function(src){
           return {src:src,fileType:blob.type||mimeFromSrc(src)};
         });
       });
+  }
+  mediaSrcCache[key]=promise;
+  promise.catch(function(){
+    if(mediaSrcCache[key]===promise)delete mediaSrcCache[key];
+  });
+  return promise;
+}
+/* Cached entries show at once with picture placeholders; fill the
+   pictures in as their bytes arrive, without disturbing typing. */
+function scheduleMediaHydrateRender(userId){
+  if(mediaHydrateTimer)return;
+  mediaHydrateTimer=setTimeout(function(){
+    mediaHydrateTimer=null;
+    if(!authUser||authUser.id!==userId)return;
+    if(typeof form!=="undefined"&&form)return;
+    if(typeof noteDraft!=="undefined"&&noteDraft)return;
+    var ae=document.activeElement;
+    if(ae&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))return;
+    if(ae&&ae.isContentEditable)return;
+    render();
+  },250);
+}
+function hydrateCachedMedia(user){
+  if(!user||!supabaseClient)return;
+  var jobs=[];
+  state.entries.forEach(function(e){(e.images||[]).forEach(function(im){
+    if(im&&!im.src&&im.storagePath){
+      jobs.push({item:im,bucket:"journal-images"});
+    }});});
+  state.notes.forEach(function(n){
+    (n.images||[]).concat(n.files||[]).forEach(function(f){
+      if(f&&!f.src&&f.storagePath){
+        jobs.push({item:f,bucket:"note-files"});
+      }});
+  });
+  if(!jobs.length)return;
+  mapWithLimit(jobs,4,function(job){
+    return fetchStoredMediaSrc(job.bucket,job.item.storagePath)
+      .then(function(media){
+        if(!authUser||authUser.id!==user.id)return;
+        if(!job.item.src){
+          job.item.src=media.src;
+          if(media.fileType&&!job.item.fileType){
+            job.item.fileType=media.fileType;
+          }
+          job.item.isVideo=isVideoMedia(job.item);
+          scheduleMediaHydrateRender(user.id);
+        }
+      }).catch(function(){/* the background refresh retries it */});
+  });
+}
+function pullRemote(){
+  var inMemory={};
+  state.entries.forEach(function(e){(e.images||[]).forEach(function(im){
+    if(im.storagePath&&im.src){
+      inMemory[im.storagePath]={src:im.src,fileType:im.fileType||mimeFromSrc(im.src)};
+    }});});
+  state.notes.forEach(function(n){
+    (n.images||[]).concat(n.files||[]).forEach(function(f){
+      if(f.storagePath&&f.src){
+        inMemory[f.storagePath]={src:f.src,fileType:f.fileType||mimeFromSrc(f.src)};
+      }});
+  });
+  function srcFor(bucket,path){
+    if(inMemory[path])return Promise.resolve(inMemory[path]);
+    return fetchStoredMediaSrc(bucket,path);
   }
   var entryRows,imageRows,noteRows,fileRows;
   return fetchAllRows("entries").then(function(rows){entryRows=rows;
@@ -4966,60 +5311,62 @@ function pullRemote(){
   .then(function(rows){noteRows=rows;return fetchAllRows("note_files");})
   .then(function(rows){
     fileRows=rows;
-    var imagesByEntry={},filesByNote={};
-    var chain=Promise.resolve();
-    imageRows.forEach(function(row){
-      chain=chain.then(function(){
+    return Promise.all([
+      mapWithLimit(imageRows,4,function(row){
         return srcFor("journal-images",row.storage_path).then(function(media){
           var fileType=media.fileType||mimeFromSrc(media.src);
-          (imagesByEntry[row.entry_id]=imagesByEntry[row.entry_id]||[]).push({
+          return {entryId:row.entry_id,item:{
             id:"sb-entry-image-"+row.id,timeframe:row.timeframe||"",label:row.label||"",
             src:media.src,fileType:fileType,isVideo:/^video\//.test(fileType),
-            remoteId:row.id,storagePath:row.storage_path});
+            remoteId:row.id,storagePath:row.storage_path}};
         });
-      });
-    });
-    fileRows.forEach(function(row){
-      chain=chain.then(function(){
+      }),
+      mapWithLimit(fileRows,4,function(row){
         return srcFor("note-files",row.storage_path).then(function(media){
-          (filesByNote[row.note_id]=filesByNote[row.note_id]||[]).push({
+          return {noteId:row.note_id,item:{
             id:"sb-note-file-"+row.id,name:row.name||"",
             fileType:row.file_type||media.fileType||"",
             isImage:!!row.is_image,src:media.src,remoteId:row.id,
-            storagePath:row.storage_path});
+            storagePath:row.storage_path}};
         });
-      });
+      })
+    ]);
+  }).then(function(results){
+    var imagesByEntry={},filesByNote={};
+    results[0].forEach(function(r){
+      (imagesByEntry[r.entryId]=imagesByEntry[r.entryId]||[]).push(r.item);
     });
-    return chain.then(function(){
-      var entries=entryRows.map(function(row){
-        return {id:"sb-entry-"+row.id,remoteId:row.id,kind:row.kind||"trade",
-          date:row.date||"",time:row.time||"",side:row.side||"",
-          instrument:row.instrument||"",account:row.account||"",macro:row.macro||"",
-          tradeType:row.trade_type||"",
-          entryTags:Array.isArray(row.entry_tags)?row.entry_tags:[],
-          narrative:row.narrative||"",narrativeNote:row.narrative_note||"",
-          riskPct:numOrNull(row.risk_pct),stopLoss:numOrNull(row.stop_loss),
-          takeProfit:numOrNull(row.take_profit),rr:numOrNull(row.rr),
-          outcome:row.outcome||"",mistakes:row.mistakes||"",emotions:row.emotions||"",
-          notes:row.notes||"",reviewNotes:row.review_notes||"",pnl:numOrNull(row.pnl),
-          images:imagesByEntry[row.id]||[]};
-      });
-      var notes=noteRows.map(function(row){
-        var files=filesByNote[row.id]||[];
-        var created=Date.parse(row.created_at),updated=Date.parse(row.updated_at);
-        return {id:"sb-note-"+row.id,remoteId:row.id,
-          notebook:row.notebook==="main"?"main":"second",
-          title:row.title||"",body:row.body||"",
-          images:files.filter(function(f){return f.isImage;}).map(function(f){
-            return {id:f.id,src:f.src,name:f.name,fileType:f.fileType,
-              isVideo:/^video\//.test(f.fileType||"")||/^data:video\//.test(f.src||""),
-              remoteId:f.remoteId,storagePath:f.storagePath};}),
-          files:files.filter(function(f){return !f.isImage;}),
-          createdAt:isNaN(created)?Date.now():created,
-          updatedAt:isNaN(updated)?(isNaN(created)?Date.now():created):updated};
-      });
-      return {entries:entries,notes:notes};
+    results[1].forEach(function(r){
+      (filesByNote[r.noteId]=filesByNote[r.noteId]||[]).push(r.item);
     });
+    var entries=entryRows.map(function(row){
+      return {id:"sb-entry-"+row.id,remoteId:row.id,kind:row.kind||"trade",
+        date:row.date||"",time:row.time||"",side:row.side||"",
+        instrument:row.instrument||"",account:row.account||"",macro:row.macro||"",
+        tradeType:row.trade_type||"",
+        entryTags:Array.isArray(row.entry_tags)?row.entry_tags:[],
+        narrative:row.narrative||"",narrativeNote:row.narrative_note||"",
+        riskPct:numOrNull(row.risk_pct),stopLoss:numOrNull(row.stop_loss),
+        takeProfit:numOrNull(row.take_profit),rr:numOrNull(row.rr),
+        outcome:row.outcome||"",mistakes:row.mistakes||"",emotions:row.emotions||"",
+        notes:row.notes||"",reviewNotes:row.review_notes||"",pnl:numOrNull(row.pnl),
+        images:imagesByEntry[row.id]||[]};
+    });
+    var notes=noteRows.map(function(row){
+      var files=filesByNote[row.id]||[];
+      var created=Date.parse(row.created_at),updated=Date.parse(row.updated_at);
+      return {id:"sb-note-"+row.id,remoteId:row.id,
+        notebook:row.notebook==="main"?"main":"second",
+        title:row.title||"",body:row.body||"",
+        images:files.filter(function(f){return f.isImage;}).map(function(f){
+          return {id:f.id,src:f.src,name:f.name,fileType:f.fileType,
+            isVideo:/^video\//.test(f.fileType||"")||/^data:video\//.test(f.src||""),
+            remoteId:f.remoteId,storagePath:f.storagePath};}),
+        files:files.filter(function(f){return !f.isImage;}),
+        createdAt:isNaN(created)?Date.now():created,
+        updatedAt:isNaN(updated)?(isNaN(created)?Date.now():created):updated};
+    });
+    return {entries:entries,notes:notes};
   });
 }
 function mergeCollection(localItems,remoteItems,opts){
@@ -5072,7 +5419,8 @@ function pushAotSeedFlag(user){
   if(name)data.name=name;
   if(vocab&&vocab.userId===user.id&&vocab.updatedAt>0){
     data.tradeVocab={sequences:vocab.sequences.slice(),
-      entryTags:vocab.entryTags.slice(),updatedAt:vocab.updatedAt};
+      entryTags:vocab.entryTags.slice(),
+      presetsRemoved:vocab.presetsRemoved===true,updatedAt:vocab.updatedAt};
   }
   supabaseClient.auth.updateUser({data:data}).then(function(res){
     if(res&&!res.error&&authUser&&authUser.id===user.id){
@@ -5087,7 +5435,7 @@ function doSync(mode){
   if(state.sync.userId&&state.sync.userId!==user.id){
     /* state in memory belongs to a different account: wipe it,
        never carry it into this user's journal */
-    clearJournalState();
+    clearJournalState(user.id);
   }
   ensureVocab(user);
   normalizeState();
@@ -5105,6 +5453,7 @@ function doSync(mode){
     if(!stillCurrent())return null; /* signed out / switched mid-sync */
     if(mode!=="full")return null;
     return pullRemote().then(function(remote){
+      if(!stillCurrent())return; /* signed out / switched mid-pull */
       var initial=!state.sync.userId;
       var before=JSON.stringify({entries:state.entries,notes:state.notes});
       var em=mergeCollection(state.entries,remote.entries,{
@@ -5137,6 +5486,8 @@ function doSync(mode){
       }
       normalizeState();
       var vocabChanged=mergeDerivedVocab(user);
+      journalStateLoadedFor=user.id;
+      writeJournalCache();
       if(vocabChanged||JSON.stringify({entries:state.entries,notes:state.notes})!==before)render();
     });
   }).then(function(){
@@ -5163,6 +5514,8 @@ function doSync(mode){
     state.sync.hashes={entries:entryHashes,notes:noteHashes};
     state.sync.userId=user.id;
     state.sync.lastSyncAt=Date.now();
+    journalStateLoadedFor=user.id;
+    writeJournalCache();
     lastSyncError=null;
     updateSaveStatus();
     scheduleVocabPush(); /* retry a list edit that could not reach the account */
@@ -5178,6 +5531,7 @@ function syncNow(mode){
   syncInFlight=true;syncing=true;updateSaveStatus();
   syncPromise=doSync(mode).catch(function(err){
     if(!authUser||authUser.id!==user.id)return; /* previous user's sync */
+    writeJournalCache();
     lastSyncError=err;
     if(Date.now()-lastSyncToastAt>30000){
       lastSyncToastAt=Date.now();
@@ -5199,7 +5553,7 @@ var authError="",authNotice="",authEmail="",authName="",signingIn=false,authEnte
 var authView="login";
 /* The name typed on Create account is saved with the account
    (Supabase user metadata) and read back from there for the header
-   pill. It is never copied into browser storage. */
+   pill. */
 function cleanDisplayName(value){
   return typeof value==="string"?value.trim().slice(0,80):"";
 }
@@ -5459,13 +5813,18 @@ function enterApp(user){
   if(authUser&&enteredUserId===user.id){
     authUser=user;ensureVocab(user);hideAuth();render();startReminders();return;
   }
-  /* A different account: wipe whatever the previous user left in
-     memory, then load only this user's data from Supabase. */
-  clearJournalState();
+  /* A different account (or a fresh sign-in): wipe whatever the
+     previous user left in memory and delete their local cache,
+     keeping only this user's. Then show this user's cached journal
+     at once, if there is one, and refresh it from Supabase in the
+     background; the screen updates if anything changed. */
+  clearJournalState(user.id);
   authUser=user;enteredUserId=user.id;
+  restoreJournalCache(user);
   ensureVocab(user);
   netAnim.target=null;netAnim.display=0;
   hideAuth();render();startReminders();
+  hydrateCachedMedia(user);
   syncNow("full");
 }
 function initAuth(){
@@ -5491,6 +5850,7 @@ function initAuth(){
     if(res.data&&res.data.session&&res.data.session.user){
       if(enteredUserId!==res.data.session.user.id)enterApp(res.data.session.user);
     }else{
+      purgeJournalCaches(null);
       showAuth("login");
     }
   }).catch(function(){
@@ -5524,7 +5884,7 @@ window.addEventListener("online",function(){
 });
 
 /* ---------- start ---------- */
-clearResidualLocalJournal(); /* remove any cache older versions left */
+clearResidualLocalJournal(); /* remove any unkeyed cache older versions left */
 normalizeState();
 initSpotlight();
 initReveal();
