@@ -1216,9 +1216,8 @@ function toast(msg){
    send speech to their own recognition service (Google's) to produce
    the text, which the
    mic tooltip and the hint under the first field in each editor say. */
-var VOICE_PRIVACY="Voice typing uses your browser's speech recognition \u2014 in Chrome, "+
-  "your speech is sent to Google's service to turn it into text. No audio is saved; "+
-  "only the text you keep is saved with your journal.";
+var VOICE_PRIVACY="In Chrome, your speech goes to Google to become text. "+
+  "No audio is saved.";
 var voiceSession=null; /* the one active dictation, if any */
 var voiceNotice=null;  /* {id,message} to show on a field rebuilt by a re-render */
 var voiceNoticeTimer=null;
@@ -1286,8 +1285,8 @@ function voicePrivacyHTML(){
   return '<div class="voice-lang-row"><label>Voice language '+
     '<select class="voice-lang" data-voice-lang '+
     'aria-label="Voice typing language">'+options+"</select></label></div>"+
-    '<p class="hint voice-privacy">Tap a writing box first, then tap its '+
-    "microphone to dictate instead of typing. "+esc(VOICE_PRIVACY)+"</p>";
+    '<p class="hint voice-privacy">Tap a writing box, then tap its '+
+    "microphone to dictate. "+esc(VOICE_PRIVACY)+"</p>";
 }
 function dispatchVoiceInput(field){
   var ev;
