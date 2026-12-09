@@ -7,172 +7,181 @@
 <link rel="icon" href="data:," />
 <title>Admin Dashboard</title>
 <style>
-  * { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; }
-  body {
-    margin: 0;
-    min-height: 100vh;
-    min-height: 100dvh;
-    font-family: ui-sans-system, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    color: #eef7f2;
+  :root{
+    color-scheme:dark;
+    --bg:#060a10; --surface:rgba(255,255,255,.06);
+    --text:#e8f5ef; --dim:#9fd8c0; --border:rgba(255,255,255,.11);
+    --accent:#1fbf8f; --on-accent:#032117; --loss:#ff5757;
+    --radius:16px; --ease:cubic-bezier(.23,1,.32,1);
+  }
+  *{box-sizing:border-box}
+  html{background:#05080d;-webkit-text-size-adjust:100%}
+  body{
+    margin:0;min-height:100vh;min-height:100dvh;overflow-x:clip;
+    font-family:"Avenir Next",system-ui,-apple-system,"Segoe UI",sans-serif;
+    color:var(--text);
+    background:linear-gradient(160deg,#0a1622 0%,#060a10 48%,#07120d 100%);
+    padding:1rem 1rem calc(2.5rem + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+  }
+  /* slow ambient emerald/teal glow drifting behind the content, as on the journal */
+  body::before{
+    content:"";position:fixed;inset:-12%;z-index:-1;pointer-events:none;
     background:
-      radial-gradient(900px 520px at 85% -10%, rgba(31,191,143,.20), transparent 60%),
-      radial-gradient(700px 500px at -10% 30%, rgba(16,94,72,.35), transparent 60%),
-      linear-gradient(160deg, #04120d 0%, #06231a 48%, #03100b 100%);
-    background-attachment: fixed;
-    padding: 28px 18px calc(36px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+      radial-gradient(42rem 30rem at 12% -6%,rgba(34,197,94,.22),transparent 65%),
+      radial-gradient(38rem 28rem at 92% 4%,rgba(45,150,220,.2),transparent 65%),
+      radial-gradient(34rem 30rem at 78% 96%,rgba(20,184,166,.14),transparent 65%),
+      radial-gradient(28rem 24rem at 4% 88%,rgba(99,102,241,.12),transparent 65%);
+    animation:ambient-drift 24s ease-in-out infinite alternate;will-change:transform;
   }
-  .wrap { max-width: 880px; margin: 0 auto; }
-  header { margin: 10px 2px 22px; }
-  h1 {
-    margin: 0;
-    font-size: clamp(30px, 6vw, 44px);
-    line-height: 1.08;
-    letter-spacing: -.02em;
-    font-weight: 800;
+  @keyframes ambient-drift{from{transform:translate3d(-1.5%,-1%,0) scale(1)}
+    to{transform:translate3d(1.5%,1.5%,0) scale(1.06)}}
+  ::selection{background:rgba(31,191,143,.4);color:#fff}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button,a{transition:transform .16s var(--ease),opacity .16s var(--ease),
+    background-color .2s var(--ease),border-color .2s var(--ease),box-shadow .2s var(--ease)}
+  button:active:not(:disabled),a:active{transform:scale(.97)}
+  @media (hover:hover) and (pointer:fine){
+    button:hover:not(:disabled),a:hover{transform:translateY(-1px)}
   }
-  .subtitle { margin: 9px 0 0; color: #a9c6ba; font-size: 16px; line-height: 1.45; }
-  .panel {
-    background: rgba(255,255,255,.055);
-    border: 1px solid rgba(255,255,255,.11);
-    border-radius: 22px;
-    padding: 22px;
-    margin: 0 0 18px;
-    box-shadow: 0 18px 50px rgba(0,0,0,.28);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+  /* dim cursor spotlight, same as the journal (wired in initSpotlight) */
+  .spotlight-dim{position:fixed;inset:0;z-index:29;pointer-events:none;opacity:0;transition:opacity .4s ease;
+    background:radial-gradient(circle 320px at var(--spot-x,50%) var(--spot-y,50%),
+      transparent 0,transparent 85px,rgba(3,7,12,.05) 185px,rgba(3,7,12,.1) 320px);will-change:opacity}
+  .torchlight{position:fixed;left:0;top:0;z-index:30;width:230px;height:230px;border-radius:9999px;
+    pointer-events:none;opacity:0;transition:opacity .4s ease;
+    background:radial-gradient(circle,rgba(255,246,214,.1) 0%,rgba(190,242,210,.06) 26%,
+      rgba(74,222,128,.03) 50%,transparent 72%);
+    mix-blend-mode:screen;will-change:transform,opacity}
+  .wrap{max-width:48rem;margin:0 auto}
+  header,.panel{
+    background:linear-gradient(165deg,rgba(255,255,255,.07),rgba(255,255,255,.025) 55%),var(--surface);
+    border:1px solid var(--border);border-radius:var(--radius);
+    -webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 16px 38px rgba(0,0,0,.3);
   }
-  .panel h2 { margin: 0 0 16px; font-size: 20px; letter-spacing: -.01em; }
-  .stat-label { color: #a9c6ba; font-size: 14px; font-weight: 650; letter-spacing: .02em; }
-  .stat-number {
-    margin-top: 4px;
-    font-size: 56px;
-    line-height: 1;
-    font-weight: 850;
-    letter-spacing: -.03em;
-    color: #1fbf8f;
-    font-variant-numeric: tabular-nums;
+  header{padding:1rem 1.25rem;margin-bottom:.75rem}
+  h1{margin:0;font-size:1.625rem;line-height:2rem;font-weight:700;letter-spacing:-.02em}
+  @media (min-width:640px){h1{font-size:1.875rem;line-height:2.25rem}}
+  .subtitle{margin:.25rem 0 0;color:var(--dim);font-size:.875rem;line-height:1.45}
+  .panel{padding:1.25rem;margin:0 0 .75rem}
+  .panel h2{margin:0 0 1rem;font-size:1.125rem;letter-spacing:-.01em}
+  .stat-label{color:var(--dim);font-size:.75rem;font-weight:600;text-transform:uppercase;letter-spacing:.05em}
+  .stat-number{
+    margin-top:.25rem;font-size:3rem;line-height:1;font-weight:700;letter-spacing:-.02em;
+    color:var(--accent);
+    font-family:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
+    font-variant-numeric:tabular-nums;
   }
-  .users { margin-top: 20px; border-top: 1px solid rgba(255,255,255,.09); }
-  .user-row {
-    display: grid;
-    grid-template-columns: minmax(0,1.2fr) minmax(0,1.4fr) auto;
-    gap: 8px 18px;
-    align-items: baseline;
-    padding: 14px 2px;
-    border-bottom: 1px solid rgba(255,255,255,.07);
+  .users{margin-top:1.25rem;border-top:1px solid rgba(255,255,255,.09)}
+  .user-row{
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);
+    gap:.5rem 1.125rem;align-items:baseline;
+    padding:.875rem .125rem;border-bottom:1px solid rgba(255,255,255,.07);
   }
-  .user-row:last-child { border-bottom: 0; padding-bottom: 2px; }
-  .user-name { font-weight: 700; overflow-wrap: anywhere; }
-  .muted { color: #a9c6ba; }
-  .user-email { overflow-wrap: anywhere; }
-  .user-seen { color: #a9c6ba; font-size: 14px; white-space: nowrap; text-align: right; }
-  .feedback-item {
-    padding: 18px 0;
-    border-top: 1px solid rgba(255,255,255,.09);
+  .user-row:last-child{border-bottom:0;padding-bottom:.125rem}
+  .user-name{font-weight:700;overflow-wrap:anywhere}
+  .muted{color:var(--dim)}
+  .user-email{overflow-wrap:anywhere}
+  .feedback-item{padding:1.125rem 0;border-top:1px solid rgba(255,255,255,.09)}
+  .feedback-item:first-of-type{border-top:0;padding-top:.125rem}
+  .feedback-item:last-child{padding-bottom:.125rem}
+  .feedback-head{display:flex;justify-content:space-between;align-items:flex-start;gap:.875rem}
+  .sender{min-width:0}
+  .sender-name{font-weight:750;overflow-wrap:anywhere}
+  .sender-meta{margin-top:.1875rem;color:var(--dim);font-size:.875rem;line-height:1.45;overflow-wrap:anywhere}
+  .message{margin:.8125rem 0 0;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text)}
+  .delete-btn{
+    flex:0 0 auto;min-height:2.75rem;min-width:4.75rem;padding:.625rem 1rem;
+    border-radius:999px;border:1px solid rgba(255,87,87,.45);
+    background:rgba(255,87,87,.08);color:#ffb4b4;
+    font:inherit;font-size:.875rem;font-weight:700;cursor:pointer;
   }
-  .feedback-item:first-of-type { border-top: 0; padding-top: 2px; }
-  .feedback-item:last-child { padding-bottom: 2px; }
-  .feedback-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 14px;
+  .delete-btn:hover:not(:disabled){background:rgba(255,87,87,.16)}
+  .delete-btn:disabled{opacity:.55;cursor:wait}
+  .delete-error{margin:.625rem 0 0;color:#ffb4b4;font-size:.875rem}
+  .note,.empty,.status{color:var(--dim);line-height:1.6;margin:0}
+  .gate p{margin:0 0 1.125rem;font-size:1rem;line-height:1.6}
+  a.back,.gate a{
+    display:inline-flex;align-items:center;min-height:2.75rem;padding:.625rem 1.125rem;
+    border-radius:999px;background:var(--accent);color:var(--on-accent);
+    font-weight:700;text-decoration:none;
+    box-shadow:0 10px 28px rgba(31,191,143,.35),inset 0 1px 0 rgba(255,255,255,.25);
   }
-  .sender { min-width: 0; }
-  .sender-name { font-weight: 750; overflow-wrap: anywhere; }
-  .sender-meta { margin-top: 3px; color: #a9c6ba; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
-  .message {
-    margin: 13px 0 0;
-    line-height: 1.65;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    color: #e6f2ec;
+  a.back:hover,.gate a:hover{filter:brightness(1.06)}
+  .back-row{margin-top:1.5rem}
+  .signature{margin:1rem .125rem 0;color:var(--dim);font-size:.8125rem;font-weight:600;line-height:1.4}
+  .hidden{display:none!important}
+  /* entrance / scroll reveal: fade + rise with a short stagger, as on the journal */
+  @media (prefers-reduced-motion:no-preference){
+    [data-reveal].reveal-pending{opacity:.25;transform:translateY(20px) scale(.985)}
+    [data-reveal].is-revealed{opacity:1;transform:translateY(0);
+      transition:opacity .48s var(--ease),transform .48s var(--ease),
+        box-shadow .24s var(--ease),border-color .24s var(--ease),background-color .24s var(--ease);
+      transition-delay:var(--reveal-delay,0ms),var(--reveal-delay,0ms),0ms,0ms,0ms}
+    [data-reveal].is-revealed.reveal-settled{transform:none;
+      transition:opacity .24s var(--ease),transform .24s var(--ease),
+        box-shadow .24s var(--ease),border-color .24s var(--ease),background-color .24s var(--ease);
+      transition-delay:0ms}
+    @media (max-width:639px){
+      [data-reveal].reveal-pending{opacity:.06;transform:translateY(30px) scale(.982)}
+      [data-reveal].is-revealed{
+        transition:opacity .68s var(--ease),transform .68s var(--ease),
+          box-shadow .24s var(--ease),border-color .24s var(--ease),background-color .24s var(--ease);
+        transition-delay:calc(var(--reveal-delay,0ms)*1.75 + 30ms),
+          calc(var(--reveal-delay,0ms)*1.75 + 30ms),0ms,0ms,0ms}
+      [data-reveal].is-revealed.reveal-settled{transform:none;
+        transition:opacity .24s var(--ease),transform .24s var(--ease),
+          box-shadow .24s var(--ease),border-color .24s var(--ease),background-color .24s var(--ease);
+        transition-delay:0ms}
+    }
   }
-  .delete-btn {
-    flex: 0 0 auto;
-    min-height: 44px;
-    min-width: 76px;
-    padding: 10px 16px;
-    border-radius: 999px;
-    border: 1px solid rgba(255,120,120,.38);
-    background: rgba(255,90,90,.08);
-    color: #ffb4b4;
-    font: inherit;
-    font-size: 14px;
-    font-weight: 700;
-    cursor: pointer;
+  @media (max-width:620px){
+    .panel{padding:1rem}
+    header{padding:1rem}
+    .user-row{grid-template-columns:minmax(0,1fr);gap:.125rem;padding:.8125rem 0}
   }
-  .delete-btn:hover { background: rgba(255,90,90,.16); }
-  .delete-btn:disabled { opacity: .55; cursor: wait; }
-  .delete-error { margin: 10px 0 0; color: #ffb4b4; font-size: 14px; }
-  .note, .empty, .status { color: #a9c6ba; line-height: 1.6; margin: 0; }
-  .gate { text-align: left; }
-  .gate p { margin: 0 0 18px; font-size: 17px; line-height: 1.6; }
-  a.back, .gate a {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    padding: 10px 18px;
-    border-radius: 999px;
-    background: #1fbf8f;
-    color: #032117;
-    font-weight: 800;
-    text-decoration: none;
-  }
-  a.back:hover, .gate a:hover { background: #35d3a2; }
-  .back-row { margin-top: 24px; }
-  .signature {
-    margin: 28px 2px 0;
-    color: #7fa193;
-    font-size: 14px;
-    font-style: italic;
-    letter-spacing: .01em;
-  }
-  .hidden { display: none !important; }
-  @media (max-width: 620px) {
-    body { padding-left: 14px; padding-right: 14px; padding-top: 20px; }
-    .panel { padding: 19px 17px; border-radius: 19px; }
-    .user-row { grid-template-columns: minmax(0,1fr); gap: 2px; padding: 13px 0; }
-    .user-seen { text-align: left; white-space: normal; margin-top: 3px; }
-    .stat-number { font-size: 48px; }
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation:none!important;transition:none!important}
+    .spotlight-dim,.torchlight{display:none}
   }
 </style>
 </head>
 <body>
+<div class="spotlight-dim" aria-hidden="true"></div>
+<div class="torchlight" aria-hidden="true"></div>
 <main class="wrap">
-  <header>
+  <header data-reveal>
     <h1>Admin Dashboard</h1>
     <p class="subtitle">Trade Journal Studio — only the admin account can see this page.</p>
   </header>
 
-  <section id="gate" class="panel gate hidden" aria-live="polite">
+  <section id="gate" class="panel gate hidden" data-reveal style="--reveal-delay:40ms" aria-live="polite">
     <p id="gate-message"></p>
     <a href="index.html">Back to the journal</a>
   </section>
 
-  <section id="loading" class="panel" aria-live="polite">
+  <section id="loading" class="panel" data-reveal style="--reveal-delay:40ms" aria-live="polite">
     <p class="status">Loading…</p>
   </section>
 
   <div id="dashboard" class="hidden">
-    <section class="panel" aria-labelledby="users-heading">
+    <section class="panel" aria-labelledby="users-heading" data-reveal style="--reveal-delay:80ms">
       <div class="stat-label" id="users-heading">Total users</div>
       <div class="stat-number" id="total-users">—</div>
       <div id="users-content"></div>
     </section>
 
-    <section class="panel" aria-labelledby="feedback-heading">
+    <section class="panel" aria-labelledby="feedback-heading" data-reveal style="--reveal-delay:120ms">
       <h2 id="feedback-heading">Feedback</h2>
       <div id="feedback-content"></div>
     </section>
 
-    <div class="back-row">
+    <div class="back-row" data-reveal style="--reveal-delay:160ms">
       <a class="back" href="index.html">Back to the journal</a>
     </div>
   </div>
 
-  <footer class="signature">@Hamdan.nq</footer>
+  <footer class="signature" data-reveal style="--reveal-delay:200ms">@Hamdan.nq</footer>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
@@ -271,12 +280,10 @@
     sorted.forEach(function (row) {
       var name = pick(row, ["name", "full_name", "display_name", "username"]);
       var email = pick(row, ["email"]);
-      var seen = lastSeenOf(row);
 
       var item = el("div", "user-row");
       item.appendChild(el("div", "user-name", name || "—"));
       item.appendChild(el("div", "user-email muted", email || "—"));
-      item.appendChild(el("div", "user-seen", seen ? "Last seen " + formatDateTime(seen) : "Last seen —"));
       list.appendChild(item);
     });
     usersContent.appendChild(list);
@@ -395,6 +402,100 @@
     await loadDashboard(supabase);
   }
 
+
+  /* Mouse spotlight, dim-light style: a warm 230px light spot trails the
+     cursor with a lerped follow while the rest of the page dims very
+     slightly. Shown only once a real mouse or pen moves, so touch never
+     sees it. Off entirely for prefers-reduced-motion. Same as the journal. */
+  function initSpotlight() {
+    var glow = document.querySelector(".torchlight");
+    var dim = document.querySelector(".spotlight-dim");
+    if (!glow || !dim) return;
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    var targetX = 0, targetY = 0, x = 0, y = 0, seen = false, raf = 0, running = false;
+    function tick() {
+      x += (targetX - x) * 0.16; y += (targetY - y) * 0.16;
+      glow.style.transform = "translate3d(" + (x - 115) + "px," + (y - 115) + "px,0)";
+      dim.style.setProperty("--spot-x", x + "px");
+      dim.style.setProperty("--spot-y", y + "px");
+      if (Math.abs(targetX - x) > 0.5 || Math.abs(targetY - y) > 0.5) {
+        raf = requestAnimationFrame(tick);
+      } else running = false;
+    }
+    window.addEventListener("pointermove", function (ev) {
+      if (ev.pointerType && ev.pointerType !== "mouse" && ev.pointerType !== "pen") return;
+      targetX = ev.clientX; targetY = ev.clientY;
+      if (!seen) { seen = true; x = targetX; y = targetY; }
+      glow.style.opacity = "1"; dim.style.opacity = "1";
+      if (!running) { running = true; raf = requestAnimationFrame(tick); }
+    }, { passive: true });
+    function leave() { glow.style.opacity = "0"; dim.style.opacity = "0"; }
+    document.documentElement.addEventListener("mouseleave", leave);
+    window.addEventListener("blur", leave);
+  }
+
+  /* Entrance / scroll reveals: fade + rise as elements enter the viewport,
+     short stagger via --reveal-delay. Same motion as the journal. */
+  function initReveals() {
+    var selector = "[data-reveal], .user-row, .feedback-item";
+    function revealAll() {
+      Array.prototype.forEach.call(document.querySelectorAll(selector), function (node) {
+        node.classList.remove("reveal-pending");
+        node.classList.add("is-revealed", "reveal-settled");
+      });
+    }
+    if ((window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) ||
+        !("IntersectionObserver" in window)) {
+      revealAll();
+      new MutationObserver(revealAll).observe(document.body, { childList: true, subtree: true });
+      return;
+    }
+    var mobile = window.matchMedia && window.matchMedia("(max-width:639px)").matches;
+    function revealEl(node) {
+      if (node.classList.contains("is-revealed")) return;
+      io.unobserve(node);
+      node.classList.remove("reveal-pending");
+      node.classList.add("is-revealed");
+      var delay = parseFloat(node.style.getPropertyValue("--reveal-delay")) || 0;
+      var settle = mobile ? delay * 1.75 + 30 + 700 : delay + 520;
+      setTimeout(function () { node.classList.add("reveal-settled"); }, settle);
+    }
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) revealEl(entry.target);
+      });
+    }, { threshold: 0, rootMargin: "0px 0px -24px 0px" });
+    function scan() {
+      Array.prototype.forEach.call(
+        document.querySelectorAll(selector),
+        function (node) {
+          if (node.classList.contains("is-revealed") || node.classList.contains("reveal-pending")) return;
+          if (!node.hasAttribute("data-reveal")) {
+            node.setAttribute("data-reveal", "");
+            var siblings = node.parentNode ? node.parentNode.children : [];
+            var index = Array.prototype.indexOf.call(siblings, node);
+            node.style.setProperty("--reveal-delay", (Math.min(Math.max(index, 0), 3) * 40) + "ms");
+          }
+          var rect = node.getBoundingClientRect();
+          if (rect.bottom < 0) {
+            node.classList.add("is-revealed", "reveal-settled");
+          } else {
+            node.classList.add("reveal-pending");
+            io.observe(node);
+            setTimeout(function () {
+              if (!node.classList.contains("reveal-pending")) return;
+              var r = node.getBoundingClientRect();
+              if (r.bottom > 0 && r.top < window.innerHeight) revealEl(node);
+            }, 3000);
+          }
+        });
+    }
+    scan();
+    new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });
+  }
+
+  initSpotlight();
+  initReveals();
   init();
 })();
 </script>
