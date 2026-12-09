@@ -2716,14 +2716,15 @@ function notebookView(){
 function notebookBodyHTML(){
   if(ui.notebook==="summary")return summaryView();
   if(ui.notebook==="gallery")return galleryView();
-  return aotCardHTML()+
-    '<div class="composer" data-reveal style="--reveal-delay:60ms" id="composer">'+
+  return '<div class="composer" data-reveal style="--reveal-delay:40ms" id="composer">'+
     noteEditorHTML("new-note",composer,"Add note",false)+"</div>"+
-    '<input type="search" class="input" id="noteSearch" data-reveal style="margin-top:1rem;--reveal-delay:80ms" aria-label="Search notes" '+
+    '<input type="search" class="input" id="noteSearch" data-reveal style="margin-top:1rem;--reveal-delay:60ms" aria-label="Search notes" '+
       'placeholder="Search notes…" value="'+esc(ui.noteSearch)+'">'+
+    aotCardHTML()+
     '<div id="noteListWrap">'+noteListHTML("second")+"</div>";
 }
-/* The AOT notes as one card at the top of the Notebook, admin only.
+/* The AOT notes as one card directly under the Search notes box, at
+   the top of the notes list, admin only.
    The notes themselves keep notebook:"main", their seeding and their
    sync exactly as before; only where they sit has changed. Tapping
    the card head opens or closes it in place. */
@@ -2740,7 +2741,7 @@ function updateAotCount(){
 }
 function aotCardHTML(){
   if(!isAdmin())return "";
-  return '<section class="aot-card" data-reveal style="--reveal-delay:40ms" aria-label="AOT Notebook">'+
+  return '<section class="aot-card" data-reveal style="--reveal-delay:80ms" aria-label="AOT Notebook">'+
     '<button type="button" class="aot-head" id="aotToggle" aria-expanded="'+ui.aotOpen+'" aria-controls="aotCardBody">'+
     '<span class="aot-head-text"><span class="aot-title">AOT Notebook</span>'+
     '<span class="aot-sub mono" id="aotCount">'+esc(aotCountText())+"</span></span>"+
