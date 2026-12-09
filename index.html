@@ -632,6 +632,8 @@
   .vocab-select-row .plus-btn{width:2.75rem;flex-shrink:0;display:flex;align-items:center;justify-content:center;
     border:1px solid var(--border);background:var(--surface);border-radius:999px;padding:0;
     font-size:1.125rem;line-height:1;color:var(--accent)}
+  /* the dropdown's last row is an action, not an instrument */
+  .vocab-select-row option.add-more-pair{color:var(--accent);font-weight:700}
   .vocab-manage{margin-top:.5rem;border:1px solid var(--border);background:var(--surface);
     border-radius:var(--radius);padding:.75rem}
   .vocab-manage .custom-tag-row{margin-top:0}
@@ -2922,8 +2924,8 @@ function weeklyReviewHTML(selectedDate,animate){
   }
   return html+"</div></section>";
 }
-/* Summary: top mistakes and emotions, read-only, with the Notion link
-   pills in one row under the lists. */
+/* Summary: top mistakes and emotions, read-only, with the admin-only
+   Notion link pills in one row under the lists. */
 function themeListHTML(title,items){
   var max=items.length?items[0].count:1;
   var html='<div class="theme-list"><h3>'+esc(title)+"</h3>";
@@ -2937,6 +2939,7 @@ function themeListHTML(title,items){
   return html;
 }
 function notionHTML(){
+  if(!isAdmin())return "";
   return '<section class="notion" data-reveal style="--reveal-delay:70ms" aria-label="Your Notion journals">'+
     "<h2>Your Notion journals</h2>"+
     '<div class="notion-row">'+NOTION_LINKS.map(function(l){
@@ -3733,12 +3736,17 @@ function sequenceOptionsHTML(){
     return '<option value="'+esc(o)+'"'+(form.tradeType===o?" selected":"")+">"+esc(o)+"</option>";
   }).join("");
 }
+/* Sentinel for the dropdown's last row. It is never an instrument:
+   picking it opens the add/manage panel (same as the + button) and
+   leaves the selected instrument untouched. */
+var ADD_MORE_PAIR_VALUE="__add_more_pair__";
 function instrumentOptionsHTML(){
   var options=vocabInstruments();
   if(form.instrument&&options.indexOf(form.instrument)<0)options.push(form.instrument);
   return '<option value="">—</option>'+options.map(function(o){
     return '<option value="'+esc(o)+'"'+(form.instrument===o?" selected":"")+">"+esc(o)+"</option>";
-  }).join("");
+  }).join("")+
+  '<option class="add-more-pair" value="'+ADD_MORE_PAIR_VALUE+'">+ Add more pair</option>';
 }
 function entryTagChipsHTML(){
   var options=vocabEntryTags();
@@ -4038,13 +4046,16 @@ function wireForm(){
     st.open=false;st.draft="";st.error="";st.notice="";
     refreshVocabManage(kind,"plus");
   }
+  function openVocabManage(kind){
+    form.vocab[kind].open=true;
+    refreshVocabManage(kind,"input");
+  }
   function wireVocabPlus(kind){
     var plus=document.getElementById(kind+"VocabPlus");
     if(!plus)return;
     plus.addEventListener("click",function(){
       if(form.vocab[kind].open){closeVocabManage(kind);return;}
-      form.vocab[kind].open=true;
-      refreshVocabManage(kind,"input");
+      openVocabManage(kind);
     });
   }
   function pickVocabValue(kind,value){
@@ -4136,7 +4147,25 @@ function wireForm(){
   wireVocabManage("instruments");
   bindField("f-date","date",function(){if(form.dateError)setDateError("");});
   bindField("f-time","time");
-  bindField("f-instrument","instrument",refreshInstrumentSelect);
+  /* Instrument dropdown: the last row, "+ Add more pair", is an
+     action for anyone who does not spot the + button. Picking it
+     restores the instrument already selected and opens the same
+     add/manage panel the + opens; it is never saved as a pair. */
+  (function(){
+    var sel=document.getElementById("f-instrument");
+    if(!sel)return;
+    function onInstrumentPick(){
+      if(sel.value===ADD_MORE_PAIR_VALUE){
+        sel.value=form.instrument||"";
+        openVocabManage("instruments");
+        return;
+      }
+      form.instrument=sel.value;
+      refreshInstrumentSelect();
+    }
+    sel.addEventListener("input",onInstrumentPick);
+    sel.addEventListener("change",onInstrumentPick);
+  })();
   bindField("f-account","account");
   bindField("f-macro","macro");bindField("f-type","tradeType",refreshSequenceSelect);
   bindField("f-narrative","narrative");bindField("f-narrative-note","narrativeNote");
