@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:," />
+<title>Admin Dashboard</title>
+<style>
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    font-family: ui-sans-system, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #eef7f2;
+    background:
+      radial-gradient(900px 520px at 85% -10%, rgba(31,191,143,.20), transparent 60%),
+      radial-gradient(700px 500px at -10% 30%, rgba(16,94,72,.35), transparent 60%),
+      linear-gradient(160deg, #04120d 0%, #06231a 48%, #03100b 100%);
+    background-attachment: fixed;
+    padding: 28px 18px calc(36px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+  }
+  .wrap { max-width: 880px; margin: 0 auto; }
+  header { margin: 10px 2px 22px; }
+  h1 {
+    margin: 0;
+    font-size: clamp(30px, 6vw, 44px);
+    line-height: 1.08;
+    letter-spacing: -.02em;
+    font-weight: 800;
+  }
+  .subtitle { margin: 9px 0 0; color: #a9c6ba; font-size: 16px; line-height: 1.45; }
+  .panel {
+    background: rgba(255,255,255,.055);
+    border: 1px solid rgba(255,255,255,.11);
+    border-radius: 22px;
+    padding: 22px;
+    margin: 0 0 18px;
+    box-shadow: 0 18px 50px rgba(0,0,0,.28);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+  .panel h2 { margin: 0 0 16px; font-size: 20px; letter-spacing: -.01em; }
+  .stat-label { color: #a9c6ba; font-size: 14px; font-weight: 650; letter-spacing: .02em; }
+  .stat-number {
+    margin-top: 4px;
+    font-size: 56px;
+    line-height: 1;
+    font-weight: 850;
+    letter-spacing: -.03em;
+    color: #1fbf8f;
+    font-variant-numeric: tabular-nums;
+  }
+  .users { margin-top: 20px; border-top: 1px solid rgba(255,255,255,.09); }
+  .user-row {
+    display: grid;
+    grid-template-columns: minmax(0,1.2fr) minmax(0,1.4fr) auto;
+    gap: 8px 18px;
+    align-items: baseline;
+    padding: 14px 2px;
+    border-bottom: 1px solid rgba(255,255,255,.07);
+  }
+  .user-row:last-child { border-bottom: 0; padding-bottom: 2px; }
+  .user-name { font-weight: 700; overflow-wrap: anywhere; }
+  .muted { color: #a9c6ba; }
+  .user-email { overflow-wrap: anywhere; }
+  .user-seen { color: #a9c6ba; font-size: 14px; white-space: nowrap; text-align: right; }
+  .feedback-item {
+    padding: 18px 0;
+    border-top: 1px solid rgba(255,255,255,.09);
+  }
+  .feedback-item:first-of-type { border-top: 0; padding-top: 2px; }
+  .feedback-item:last-child { padding-bottom: 2px; }
+  .feedback-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 14px;
+  }
+  .sender { min-width: 0; }
+  .sender-name { font-weight: 750; overflow-wrap: anywhere; }
+  .sender-meta { margin-top: 3px; color: #a9c6ba; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+  .message {
+    margin: 13px 0 0;
+    line-height: 1.65;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: #e6f2ec;
+  }
+  .delete-btn {
+    flex: 0 0 auto;
+    min-height: 44px;
+    min-width: 76px;
+    padding: 10px 16px;
+    border-radius: 999px;
+    border: 1px solid rgba(255,120,120,.38);
+    background: rgba(255,90,90,.08);
+    color: #ffb4b4;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .delete-btn:hover { background: rgba(255,90,90,.16); }
+  .delete-btn:disabled { opacity: .55; cursor: wait; }
+  .delete-error { margin: 10px 0 0; color: #ffb4b4; font-size: 14px; }
+  .note, .empty, .status { color: #a9c6ba; line-height: 1.6; margin: 0; }
+  .gate { text-align: left; }
+  .gate p { margin: 0 0 18px; font-size: 17px; line-height: 1.6; }
+  a.back, .gate a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 10px 18px;
+    border-radius: 999px;
+    background: #1fbf8f;
+    color: #032117;
+    font-weight: 800;
+    text-decoration: none;
+  }
+  a.back:hover, .gate a:hover { background: #35d3a2; }
+  .back-row { margin-top: 24px; }
+  .signature {
+    margin: 28px 2px 0;
+    color: #7fa193;
+    font-size: 14px;
+    font-style: italic;
+    letter-spacing: .01em;
+  }
+  .hidden { display: none !important; }
+  @media (max-width: 620px) {
+    body { padding-left: 14px; padding-right: 14px; padding-top: 20px; }
+    .panel { padding: 19px 17px; border-radius: 19px; }
+    .user-row { grid-template-columns: minmax(0,1fr); gap: 2px; padding: 13px 0; }
+    .user-seen { text-align: left; white-space: normal; margin-top: 3px; }
+    .stat-number { font-size: 48px; }
+  }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <h1>Admin Dashboard</h1>
+    <p class="subtitle">Trade Journal Studio — only the admin account can see this page.</p>
+  </header>
+
+  <section id="gate" class="panel gate hidden" aria-live="polite">
+    <p id="gate-message"></p>
+    <a href="index.html">Back to the journal</a>
+  </section>
+
+  <section id="loading" class="panel" aria-live="polite">
+    <p class="status">Loading…</p>
+  </section>
+
+  <div id="dashboard" class="hidden">
+    <section class="panel" aria-labelledby="users-heading">
+      <div class="stat-label" id="users-heading">Total users</div>
+      <div class="stat-number" id="total-users">—</div>
+      <div id="users-content"></div>
+    </section>
+
+    <section class="panel" aria-labelledby="feedback-heading">
+      <h2 id="feedback-heading">Feedback</h2>
+      <div id="feedback-content"></div>
+    </section>
+
+    <div class="back-row">
+      <a class="back" href="index.html">Back to the journal</a>
+    </div>
+  </div>
+
+  <footer class="signature">@Hamdan.nq</footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var SUPABASE_URL = "https://oxudropkjdtrzwwoggqv.supabase.co";
+  var SUPABASE_KEY = "sb_publishable_qP2PXtARrBGa_aPs9cIi-Q_nOZZ1V6b";
+  var ADMIN_EMAIL = "ham76062@gmail.com";
+  var NOT_SET_UP = "Not set up yet. Run the feedback setup SQL in Supabase.";
+
+  var gate = document.getElementById("gate");
+  var gateMessage = document.getElementById("gate-message");
+  var loading = document.getElementById("loading");
+  var dashboard = document.getElementById("dashboard");
+  var totalUsers = document.getElementById("total-users");
+  var usersContent = document.getElementById("users-content");
+  var feedbackContent = document.getElementById("feedback-content");
+
+  // Escape any user-supplied text before it is ever placed in markup.
+  // (The renderers below also use textContent, so values are never parsed as HTML.)
+  function escapeHtml(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = String(text);
+    return node;
+  }
+
+  function showGate(message) {
+    loading.classList.add("hidden");
+    dashboard.classList.add("hidden");
+    gateMessage.textContent = message;
+    gate.classList.remove("hidden");
+  }
+
+  function formatDateTime(value) {
+    if (!value) return "—";
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return String(value);
+    return date.toLocaleString(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit"
+    });
+  }
+
+  function pick(row, keys) {
+    for (var i = 0; i < keys.length; i++) {
+      var value = row ? row[keys[i]] : null;
+      if (value != null && String(value).trim() !== "") return value;
+    }
+    return "";
+  }
+
+  function lastSeenOf(row) {
+    return pick(row, ["last_seen", "last_seen_at", "last_active_at", "last_sign_in_at", "updated_at", "created_at"]);
+  }
+
+  function renderNote(container, text) {
+    container.textContent = "";
+    container.appendChild(el("p", "note", text));
+  }
+
+  function renderUsers(rows) {
+    totalUsers.textContent = String(rows.length);
+    usersContent.textContent = "";
+
+    if (!rows.length) {
+      var empty = el("p", "empty", "No users yet.");
+      empty.style.marginTop = "16px";
+      usersContent.appendChild(empty);
+      return;
+    }
+
+    var sorted = rows.slice().sort(function (a, b) {
+      var aTime = new Date(lastSeenOf(a)).getTime();
+      var bTime = new Date(lastSeenOf(b)).getTime();
+      if (isNaN(aTime)) aTime = 0;
+      if (isNaN(bTime)) bTime = 0;
+      return bTime - aTime;
+    });
+
+    var list = el("div", "users");
+    sorted.forEach(function (row) {
+      var name = pick(row, ["name", "full_name", "display_name", "username"]);
+      var email = pick(row, ["email"]);
+      var seen = lastSeenOf(row);
+
+      var item = el("div", "user-row");
+      item.appendChild(el("div", "user-name", name || "—"));
+      item.appendChild(el("div", "user-email muted", email || "—"));
+      item.appendChild(el("div", "user-seen", seen ? "Last seen " + formatDateTime(seen) : "Last seen —"));
+      list.appendChild(item);
+    });
+    usersContent.appendChild(list);
+  }
+
+  function renderFeedback(supabase, rows) {
+    feedbackContent.textContent = "";
+
+    if (!rows.length) {
+      feedbackContent.appendChild(el("p", "empty", "No feedback yet."));
+      return;
+    }
+
+    rows.forEach(function (row) {
+      var item = el("article", "feedback-item");
+      var head = el("div", "feedback-head");
+      var sender = el("div", "sender");
+
+      sender.appendChild(el("div", "sender-name", row.name || "—"));
+
+      var metaParts = [];
+      if (row.email) metaParts.push(String(row.email));
+      if (row.created_at) metaParts.push(formatDateTime(row.created_at));
+      sender.appendChild(el("div", "sender-meta", metaParts.join(" · ") || "—"));
+
+      var deleteBtn = el("button", "delete-btn", "Delete");
+      deleteBtn.type = "button";
+      deleteBtn.setAttribute("aria-label", "Delete feedback from " + escapeHtml(row.name || row.email || "this sender"));
+
+      deleteBtn.addEventListener("click", function () {
+        deleteBtn.disabled = true;
+        deleteBtn.textContent = "Deleting…";
+
+        supabase
+          .from("feedback")
+          .delete()
+          .eq("id", row.id)
+          .then(function (result) {
+            if (result.error) throw result.error;
+            item.remove();
+            if (!feedbackContent.querySelector(".feedback-item")) {
+              feedbackContent.appendChild(el("p", "empty", "No feedback yet."));
+            }
+          })
+          .catch(function () {
+            deleteBtn.disabled = false;
+            deleteBtn.textContent = "Delete";
+            var oldError = item.querySelector(".delete-error");
+            if (oldError) oldError.remove();
+            item.appendChild(el("p", "delete-error", "Could not delete this feedback. Please try again."));
+          });
+      });
+
+      head.appendChild(sender);
+      head.appendChild(deleteBtn);
+      item.appendChild(head);
+      item.appendChild(el("p", "message", row.message || ""));
+      feedbackContent.appendChild(item);
+    });
+  }
+
+  async function loadDashboard(supabase) {
+    loading.classList.add("hidden");
+    dashboard.classList.remove("hidden");
+
+    // Users
+    try {
+      var usersResult = await supabase.from("profiles").select("*");
+      if (usersResult.error) throw usersResult.error;
+      renderUsers(usersResult.data || []);
+    } catch (err) {
+      totalUsers.textContent = "—";
+      renderNote(usersContent, NOT_SET_UP);
+    }
+
+    // Feedback
+    try {
+      var feedbackResult = await supabase
+        .from("feedback")
+        .select("id, name, email, message, created_at")
+        .order("created_at", { ascending: false });
+      if (feedbackResult.error) throw feedbackResult.error;
+      renderFeedback(supabase, feedbackResult.data || []);
+    } catch (err) {
+      renderNote(feedbackContent, NOT_SET_UP);
+    }
+  }
+
+  async function init() {
+    if (!window.supabase || typeof window.supabase.createClient !== "function") {
+      showGate("You are not signed in. Sign in to the journal first, then open this page again.");
+      return;
+    }
+
+    var supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    var session = null;
+    try {
+      var result = await supabase.auth.getSession();
+      session = result && result.data ? result.data.session : null;
+    } catch (err) {
+      session = null;
+    }
+
+    if (!session || !session.user) {
+      showGate("You are not signed in. Sign in to the journal first, then open this page again.");
+      return;
+    }
+
+    var email = String(session.user.email || "").trim().toLowerCase();
+    if (email !== ADMIN_EMAIL.toLowerCase()) {
+      showGate("This page is for the admin account only.");
+      return;
+    }
+
+    await loadDashboard(supabase);
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
