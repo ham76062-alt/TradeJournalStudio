@@ -79,6 +79,10 @@
   @media (min-width:640px){.filters{flex-direction:row}.filters .search{flex:1}}
   .filters .selrow{display:flex;gap:.5rem}
   .filters select{flex:1;min-width:0}
+  @media (max-width:639px){
+    .filters .selrow{flex-wrap:wrap}
+    .filters select{flex:1 1 9rem}
+  }
   .input{width:100%;border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);
     padding:.5rem .75rem;font-size:1rem;color:var(--text);outline:none;font-family:inherit}
   .input:focus{border-color:var(--accent)}
@@ -620,7 +624,8 @@
   .custom-tag-row{margin-top:.5rem;display:flex;gap:.5rem;flex-wrap:wrap}
   .custom-tag-row .input{flex:1 1 10rem;min-width:0}
   .custom-tag-row .btn{flex-shrink:0}
-  /* personal trade type / entry lists: plus beside the selector opens
+  /* personal lists (trade types, entries, instruments): plus beside
+     the selector opens
      a manage panel with an add row and removable chips */
   .vocab-select-row{display:flex;gap:.5rem;align-items:stretch}
   .vocab-select-row .input{flex:1;min-width:0}
@@ -911,18 +916,25 @@ var LAB_TABS=KIND_TABS.filter(function(t){return t.kind!=="trade";});
    lists and keeps them; every other account starts with empty Trade
    type and entries lists and adds its own words with the + button.
    These are also the exact words stripped once from a non-admin
-   account's saved lists when they load (see normalizeVocab). */
+   account's saved lists when they load (see normalizeVocab).
+   Instruments are different: they are generic market names, so
+   every account starts from the same instrument list and then
+   adds or removes its own with the + button. */
 var PRESET_SEQUENCES=["Soup Sequence","Soup Sequence Fail","Reversal Sequence","Reversal Sequence Failed","Continuation"];
 var PRESET_ENTRY_TAGS=["Turtle Soup","SMT","Displacement","Displacement Disrespect","Rebalance","Rebalance Failed","BPR","IFVG","Discreation"];
+var PRESET_INSTRUMENTS=["NAS100 (NQ)","SP500 (ES)","Gold","BTC"];
 
-/* ---------- personal strategy vocabulary ----------
-   One list of trade types and one of entry criteria per account,
+/* ---------- personal lists ----------
+   One list of trade types, one of entry criteria and one of
+   instruments per account,
    stored in the account itself (Supabase Auth user metadata, key
    "tradeVocab") and in that user's local journal cache (see below).
    A list the user has never edited has updatedAt 0 and is not
    pushed: for the admin it is the presets plus any custom words
-   already on their saved trades; for everyone else it is just
-   those custom words, so a fresh account starts empty. A non-admin
+   already on their saved trades; for everyone else the trade type
+   and entries lists are just those custom words, so a fresh
+   account starts empty there, while the instrument list starts
+   from the preset instruments for everyone. A non-admin
    list saved before the presets were removed is cleaned once on
    load — the exact preset words come out, words the user added
    themselves stay — and the cleaned list is saved back with
@@ -931,7 +943,7 @@ var PRESET_ENTRY_TAGS=["Turtle Soup","SMT","Displacement","Displacement Disrespe
    already saved on trades are never touched by any of this. */
 var VOCAB_KEY_PREFIX="trading-journal-vocab:"; /* legacy local key, cleared on sight */
 var VOCAB_MAX_ITEMS=60,VOCAB_MAX_LENGTH=40;
-var vocab=null; /* {userId,sequences,entryTags,updatedAt} for the signed-in user */
+var vocab=null; /* {userId,sequences,entryTags,instruments,updatedAt} for the signed-in user */
 var vocabPushTimer=null,vocabPushInFlight=false,vocabPushQueued=false;
 function currentUser(){return typeof authUser!=="undefined"?authUser:null;}
 function cleanVocabList(list){
@@ -958,6 +970,12 @@ function normalizeVocab(raw,stripPresets){
   var sequences=cleanVocabList(raw.sequences);
   var entryTags=cleanVocabList(raw.entryTags);
   if(sequences===null||entryTags===null)return null;
+  /* Lists saved before instruments became personal have no
+     instruments field: those accounts start from the preset
+     instruments. A saved instruments list, even an empty one, is
+     the user's own and is kept exactly as saved. */
+  var instruments=Array.isArray(raw.instruments)?
+    cleanVocabList(raw.instruments):PRESET_INSTRUMENTS.slice();
   /* Non-admin lists saved before the presets were removed lose the
      exact preset words here; their own words stay. Once a list
      carries presetsRemoved it is never stripped again. */
@@ -968,7 +986,7 @@ function normalizeVocab(raw,stripPresets){
     entryTags=entryTags.filter(function(w){
       return !isPresetVocabWord("entryTags",w);});
   }
-  return {sequences:sequences,entryTags:entryTags,
+  return {sequences:sequences,entryTags:entryTags,instruments:instruments,
     presetsRemoved:raw.presetsRemoved===true||needsPresetCleanup,
     needsPresetCleanup:needsPresetCleanup,
     updatedAt:typeof raw.updatedAt==="number"&&isFinite(raw.updatedAt)?raw.updatedAt:0};
@@ -976,9 +994,9 @@ function normalizeVocab(raw,stripPresets){
 function derivedVocabWords(){
   /* Custom words already saved on trades (e.g. entry types added with
      the old custom-entry plus) join the starting lists. */
-  var sequences=[],entryTags=[];
+  var sequences=[],entryTags=[],instruments=[];
   if(typeof state==="undefined"||!state||!Array.isArray(state.entries)){
-    return {sequences:sequences,entryTags:entryTags};
+    return {sequences:sequences,entryTags:entryTags,instruments:instruments};
   }
   function collect(list,value,presets){
     var word=typeof value==="string"?value.trim():"";
@@ -988,12 +1006,13 @@ function derivedVocabWords(){
     if(!known)list.push(word);
   }
   state.entries.forEach(function(e){
+    collect(instruments,e.instrument,PRESET_INSTRUMENTS);
     collect(sequences,e.tradeType,PRESET_SEQUENCES);
     (Array.isArray(e.entryTags)?e.entryTags:[]).forEach(function(t){
       collect(entryTags,t,PRESET_ENTRY_TAGS);
     });
   });
-  return {sequences:sequences,entryTags:entryTags};
+  return {sequences:sequences,entryTags:entryTags,instruments:instruments};
 }
 function defaultVocab(user){
   /* Only derive from trades already loaded for this account. At
@@ -1001,7 +1020,7 @@ function defaultVocab(user){
      admin and empty for everyone else; after the pull,
      mergeDerivedVocab folds in custom words from the user's own
      trades (preset words on trades never join a non-admin list). */
-  var derived={sequences:[],entryTags:[]};
+  var derived={sequences:[],entryTags:[],instruments:[]};
   if(typeof state!=="undefined"&&state&&state.sync&&state.sync.userId===user.id){
     derived=derivedVocabWords();
   }
@@ -1009,6 +1028,7 @@ function defaultVocab(user){
   return {userId:user.id,
     sequences:(admin?PRESET_SEQUENCES:[]).concat(derived.sequences),
     entryTags:(admin?PRESET_ENTRY_TAGS:[]).concat(derived.entryTags),
+    instruments:PRESET_INSTRUMENTS.concat(derived.instruments),
     presetsRemoved:!admin,updatedAt:0};
 }
 function remoteVocab(user){
@@ -1021,7 +1041,8 @@ function ensureVocab(user){
   if(vocab&&vocab.userId===user.id)return vocab;
   var remote=remoteVocab(user);
   vocab=remote?{userId:user.id,sequences:remote.sequences,
-    entryTags:remote.entryTags,presetsRemoved:remote.presetsRemoved,
+    entryTags:remote.entryTags,instruments:remote.instruments,
+    presetsRemoved:remote.presetsRemoved,
     /* A cleaned list is newer than the saved one it came from, so
        the push below saves it back to the account. */
     updatedAt:remote.needsPresetCleanup?
@@ -1035,11 +1056,12 @@ function ensureVocab(user){
 }
 function vocabList(kind){
   var v=ensureVocab();
-  if(v)return v[kind].slice();
-  return [];
+  if(v&&Array.isArray(v[kind]))return v[kind].slice();
+  return kind==="instruments"?PRESET_INSTRUMENTS.slice():[];
 }
 function vocabSequences(){return vocabList("sequences");}
 function vocabEntryTags(){return vocabList("entryTags");}
+function vocabInstruments(){return vocabList("instruments");}
 function setVocabList(kind,list){
   var user=currentUser();
   if(!user||!ensureVocab(user))return false;
@@ -1059,7 +1081,7 @@ function mergeDerivedVocab(user){
      so removed words stay removed. */
   if(!user||!vocab||vocab.userId!==user.id||vocab.updatedAt!==0)return false;
   var derived=derivedVocabWords(),changed=false;
-  ["sequences","entryTags"].forEach(function(kind){
+  ["sequences","entryTags","instruments"].forEach(function(kind){
     derived[kind].forEach(function(word){
       var known=vocab[kind].some(function(w){
         return w.toLowerCase()===word.toLowerCase();});
@@ -1084,7 +1106,7 @@ function pushVocab(){
   if(vocabPushInFlight){vocabPushQueued=true;return Promise.resolve();}
   vocabPushInFlight=true;
   var snapshot={sequences:vocab.sequences.slice(),
-    entryTags:vocab.entryTags.slice(),
+    entryTags:vocab.entryTags.slice(),instruments:vocabInstruments(),
     presetsRemoved:vocab.presetsRemoved===true,updatedAt:vocab.updatedAt};
   var data={tradeVocab:snapshot};
   var name=typeof resolveDisplayName==="function"?resolveDisplayName(user):"";
@@ -1106,7 +1128,7 @@ function pushVocab(){
 }
 var MACROS=["NYOP"];
 ["AM","PM"].forEach(function(ap){[12,1,2,3,4,5,6,7,8,9,10,11].forEach(function(h){MACROS.push(h+":50 "+ap);});});
-var INSTRUMENTS=["NAS100 (NQ)","SP500 (ES)","Gold","BTC"];
+var INSTRUMENTS=PRESET_INSTRUMENTS; /* starting list; each account keeps its own copy */
 var ACCOUNTS=["FUNDED","Personal Account","EVAL","Demo"];
 /* Entries saved before the rename carry the old "PA" value; it always
    reads as "Personal Account" wherever the account appears. */
@@ -1357,7 +1379,7 @@ function journalCachePayload(user,keepDataUrls){
       aotSeededUserId:state.sync.aotSeededUserId},
     vocab:(vocab&&vocab.userId===user.id)
       ?{sequences:vocab.sequences.slice(),
-        entryTags:vocab.entryTags.slice(),
+        entryTags:vocab.entryTags.slice(),instruments:vocabInstruments(),
         presetsRemoved:vocab.presetsRemoved===true,
         updatedAt:vocab.updatedAt}
       :null};
@@ -1448,7 +1470,7 @@ function restoreJournalCache(user){
   var remote=remoteVocab(user);
   if(cachedVocab&&(!remote||cachedVocab.updatedAt>remote.updatedAt)){
     vocab={userId:user.id,sequences:cachedVocab.sequences,
-      entryTags:cachedVocab.entryTags,
+      entryTags:cachedVocab.entryTags,instruments:cachedVocab.instruments,
       presetsRemoved:cachedVocab.presetsRemoved,
       /* A cleaned cached list is newer than the one it came from,
          so it is written back to the cache and pushed to the
@@ -1479,7 +1501,7 @@ function clearJournalState(keepCacheForUserId){
   aotComposer={title:"",body:"",images:[],files:[],error:""};
   if(typeof ui!=="undefined"&&ui){
     ui.tab="trade";ui.labKind="backtest";ui.search="";ui.outcomeFilter="";
-    ui.typeFilter="";ui.expandedId=null;ui.calKind="trade";
+    ui.typeFilter="";ui.instrumentFilter="";ui.expandedId=null;ui.calKind="trade";
     ui.calYear=new Date().getFullYear();ui.calMonth=new Date().getMonth();
     ui.calSelected=todayLocal();ui.calExpandedId=null;ui.calTouched=false;
     ui.notebook="second";ui.noteSearch="";ui.aotNoteSearch="";ui.aotOpen=false;
@@ -2358,7 +2380,7 @@ function wirePasteRow(scope,onFiles,onEmpty,onDropFiles){
 /* ---------- UI state ---------- */
 var ui={
   tab:"trade", labKind:"backtest",
-  search:"", outcomeFilter:"", typeFilter:"", expandedId:null,
+  search:"", outcomeFilter:"", typeFilter:"", instrumentFilter:"", expandedId:null,
   calKind:"trade", calYear:new Date().getFullYear(), calMonth:new Date().getMonth(),
   calSelected:todayLocal(), calExpandedId:null, calTouched:false,
   notebook:"second", noteSearch:"", aotNoteSearch:"", aotOpen:false,
@@ -2747,20 +2769,26 @@ function renderHeader(){
   $("#logBtn").textContent="+ Log a "+(kind===null?"trade":kindInfo(kind).singular);
 }
 
-/* Filter choices: the user's own trade type list, plus any trade
-   type saved on these entries that is no longer in the list, so old
-   entries can always be found by the word they were saved with. */
-function sequenceFilterOptions(scoped){
-  var options=vocabSequences();
+/* Filter choices: the user's own list, plus any value saved on
+   these entries that is no longer in the list, so old entries can
+   always be found by the trade type or instrument they were saved
+   with, even after it leaves the user's list. */
+function vocabFilterOptions(options,scoped,field,current){
   function add(value){
     if(!value)return;
     var known=options.some(function(o){
       return o.toLowerCase()===String(value).toLowerCase();});
     if(!known)options.push(value);
   }
-  scoped.forEach(function(e){add(e.tradeType);});
-  add(ui.typeFilter);
+  scoped.forEach(function(e){add(e[field]);});
+  add(current);
   return options;
+}
+function sequenceFilterOptions(scoped){
+  return vocabFilterOptions(vocabSequences(),scoped,"tradeType",ui.typeFilter);
+}
+function instrumentFilterOptions(scoped){
+  return vocabFilterOptions(vocabInstruments(),scoped,"instrument",ui.instrumentFilter);
 }
 function journalView(kind){
   var scoped=state.entries.filter(function(e){return e.kind===kind;});
@@ -2804,6 +2832,9 @@ function journalView(kind){
     '</select><select class="input" id="typeFilter" aria-label="Filter by trade type">'+
       '<option value="">All trade types</option>'+
       sequenceFilterOptions(scoped).map(function(t){return '<option value="'+esc(t)+'"'+(ui.typeFilter===t?" selected":"")+">"+esc(t)+"</option>";}).join("")+
+    '</select><select class="input" id="instrumentFilter" aria-label="Filter by instrument">'+
+      '<option value="">All instruments</option>'+
+      instrumentFilterOptions(scoped).map(function(t){return '<option value="'+esc(t)+'"'+(ui.instrumentFilter===t?" selected":"")+">"+esc(t)+"</option>";}).join("")+
     "</select></div></div>"+
     '<div id="entryListWrap">'+entryListHTML(kind)+"</div>";
   return html+"</section>";
@@ -2814,6 +2845,7 @@ function entryListHTML(kind){
   var visible=sortedEntries(scoped).filter(function(e){
     if(ui.outcomeFilter&&e.outcome!==ui.outcomeFilter)return false;
     if(ui.typeFilter&&e.tradeType!==ui.typeFilter)return false;
+    if(ui.instrumentFilter&&e.instrument!==ui.instrumentFilter)return false;
     if(!q)return true;
     return [e.tradeType,e.side,e.instrument,accountLabel(e.account),e.macro,e.narrative,e.narrativeNote,
       e.outcome,e.mistakes,e.emotions,e.notes,e.reviewNotes,e.entryTags.join(" "),e.date,e.time]
@@ -3568,10 +3600,13 @@ function wireNoteEdit(){
 var form=null; /* working copy while the form is open */
 function vocabFormState(){
   return {sequences:{open:false,draft:"",error:"",notice:""},
-    entryTags:{open:false,draft:"",error:"",notice:""}};
+    entryTags:{open:false,draft:"",error:"",notice:""},
+    instruments:{open:false,draft:"",error:"",notice:""}};
 }
 function emptyForm(kind){
-  return {id:null,kind:kind,date:todayLocal(),time:nowLocal(),side:"",instrument:"NAS100 (NQ)",
+  var instruments=vocabInstruments();
+  return {id:null,kind:kind,date:todayLocal(),time:nowLocal(),side:"",
+    instrument:instruments.length?instruments[0]:"",
     account:"",macro:"",tradeType:"",entryTags:[],narrative:"",narrativeNote:"",
     riskPct:"",stopLoss:"",takeProfit:"",rr:"",rrAuto:false,outcome:"",mistakes:"",emotions:"",
     notes:"",reviewNotes:"",pnl:"",images:[],customLabel:"",error:"",dateError:"",
@@ -3688,13 +3723,21 @@ function setDateError(msg){
    entry stays picked here even after it leaves the list. */
 var VOCAB_KINDS={
   sequences:{singular:"trade type",plural:"trade types",placeholder:"e.g. Break and retest"},
-  entryTags:{singular:"entry",plural:"entries",placeholder:"e.g. Break and retest"}
+  entryTags:{singular:"entry",plural:"entries",placeholder:"e.g. Break and retest"},
+  instruments:{singular:"instrument",plural:"instruments",placeholder:"e.g. EURUSD"}
 };
 function sequenceOptionsHTML(){
   var options=vocabSequences();
   if(form.tradeType&&options.indexOf(form.tradeType)<0)options.push(form.tradeType);
   return '<option value="">—</option>'+options.map(function(o){
     return '<option value="'+esc(o)+'"'+(form.tradeType===o?" selected":"")+">"+esc(o)+"</option>";
+  }).join("");
+}
+function instrumentOptionsHTML(){
+  var options=vocabInstruments();
+  if(form.instrument&&options.indexOf(form.instrument)<0)options.push(form.instrument);
+  return '<option value="">—</option>'+options.map(function(o){
+    return '<option value="'+esc(o)+'"'+(form.instrument===o?" selected":"")+">"+esc(o)+"</option>";
   }).join("");
 }
 function entryTagChipsHTML(){
@@ -3824,7 +3867,13 @@ function renderForm(){
       (form.dateError?'<p class="err date-error" role="alert" style="margin:.25rem 0 0">'+esc(form.dateError)+"</p>":"")+
     '</div><div><label class="lab" for="f-time">Time</label>'+
       '<input class="input mono" id="f-time" type="time" value="'+esc(form.time)+'"></div></div>'+
-    selectHTML("f-instrument","Instrument",INSTRUMENTS,form.instrument)+
+    '<div><label class="lab" for="f-instrument">Instrument</label>'+
+      '<div class="vocab-select-row"><select class="input" id="f-instrument">'+
+      instrumentOptionsHTML()+"</select>"+
+      '<button type="button" class="plus-btn" id="instrumentsVocabPlus" '+
+      'aria-label="Add or remove instruments" aria-expanded="'+form.vocab.instruments.open+'">+</button></div>'+
+      '<div id="instrumentsVocabWrap">'+
+      (form.vocab.instruments.open?vocabManageHTML("instruments"):"")+"</div></div>"+
     '<div class="grid2">'+
       segHTML("Side",["Long","Short"],form.side,"data-f-side")+
       selectHTML("f-account","Account",ACCOUNTS,form.account)+
@@ -3954,8 +4003,16 @@ function wireForm(){
     sel.innerHTML=sequenceOptionsHTML();
     sel.value=form.tradeType;
   }
+  function refreshInstrumentSelect(){
+    var sel=document.getElementById("f-instrument");
+    if(!sel)return;
+    sel.innerHTML=instrumentOptionsHTML();
+    sel.value=form.instrument;
+  }
   function refreshVocabSelector(kind){
-    if(kind==="sequences")refreshSequenceSelect();else refreshEntryTagChips();
+    if(kind==="sequences")refreshSequenceSelect();
+    else if(kind==="instruments")refreshInstrumentSelect();
+    else refreshEntryTagChips();
   }
   /* Manage panels update in place like the rest of the form: only the
      panel and its selector are rebuilt, never the whole form. */
@@ -3992,6 +4049,7 @@ function wireForm(){
   }
   function pickVocabValue(kind,value){
     if(kind==="sequences"){form.tradeType=value;return true;}
+    if(kind==="instruments"){form.instrument=value;return true;}
     if(form.entryTags.indexOf(value)>=0)return true;
     if(form.entryTags.length>=12)return false;
     form.entryTags.push(value);return true;
@@ -4025,6 +4083,14 @@ function wireForm(){
   function removeVocabValue(kind,value,index){
     var cfg=VOCAB_KINDS[kind],st=form.vocab[kind];
     setVocabList(kind,vocabList(kind).filter(function(o){return o!==value;}));
+    /* On a new entry, removing the picked instrument moves the pick
+       to the next one on the list, so it leaves the selector at
+       once. Editing a saved entry keeps its instrument picked;
+       the saved entry itself is never changed by removing. */
+    if(kind==="instruments"&&!form.id&&form.instrument===value){
+      var remaining=vocabInstruments();
+      form.instrument=remaining.length?remaining[0]:"";
+    }
     st.error="";
     st.notice="Removed from your "+cfg.plural+". Trades already saved keep it.";
     refreshVocabSelector(kind);
@@ -4064,11 +4130,14 @@ function wireForm(){
   }
   refreshEntryTagChips();
   wireVocabPlus("sequences");
+  wireVocabPlus("instruments");
   wireVocabManage("sequences");
   wireVocabManage("entryTags");
+  wireVocabManage("instruments");
   bindField("f-date","date",function(){if(form.dateError)setDateError("");});
   bindField("f-time","time");
-  bindField("f-instrument","instrument");bindField("f-account","account");
+  bindField("f-instrument","instrument",refreshInstrumentSelect);
+  bindField("f-account","account");
   bindField("f-macro","macro");bindField("f-type","tradeType",refreshSequenceSelect);
   bindField("f-narrative","narrative");bindField("f-narrative-note","narrativeNote");
   bindField("f-risk","riskPct");bindField("f-pnl","pnl");
@@ -4425,6 +4494,9 @@ function render(){
     $("#typeFilter").addEventListener("change",function(){
       ui.typeFilter=this.value;refreshEntryList();
     });
+    $("#instrumentFilter").addEventListener("change",function(){
+      ui.instrumentFilter=this.value;refreshEntryList();
+    });
   }
   restoreWindowScroll(keepX,keepY);
   if(window.requestAnimationFrame)requestAnimationFrame(function(){
@@ -4532,7 +4604,7 @@ document.addEventListener("click",function(ev){
     if(sourceType==="entry"){
       var jumpEntry=state.entries.filter(function(e){return e.id===id;})[0];
       if(!jumpEntry)return;
-      ui.search="";ui.outcomeFilter="";ui.typeFilter="";
+      ui.search="";ui.outcomeFilter="";ui.typeFilter="";ui.instrumentFilter="";
       if(jumpEntry.kind==="trade")ui.tab="trade";
       else{ui.tab="lab";ui.labKind=jumpEntry.kind;}
       ui.expandedId=jumpEntry.id;ui.confirmDeleteEntryId=null;
@@ -4731,6 +4803,7 @@ $("#exportBtn").addEventListener("click",function(){
     var blob=new Blob([JSON.stringify({app:"hamdannq-trading-journal",version:1,
       exportedAt:new Date().toISOString(),entries:entriesCopy,notes:notesCopy,
       tradeVocab:{sequences:vocabSequences(),entryTags:vocabEntryTags(),
+        instruments:vocabInstruments(),
         presetsRemoved:!!(vocab&&vocab.presetsRemoved===true)}},null,2)],
       {type:"application/json"});
     var a=document.createElement("a");
@@ -4785,8 +4858,14 @@ $("#importYes").addEventListener("click",function(){
     var importedVocab=normalizeVocab(pendingImport.tradeVocab,!isAdmin());
     state=imported;normalizeState();
     if(importedVocab&&authUser){
+      /* A backup from before personal instruments has no instrument
+         list: keep the one this account already has. */
+      if(!pendingImport.tradeVocab||
+         !Array.isArray(pendingImport.tradeVocab.instruments)){
+        importedVocab.instruments=vocabInstruments();
+      }
       vocab={userId:authUser.id,sequences:importedVocab.sequences,
-        entryTags:importedVocab.entryTags,
+        entryTags:importedVocab.entryTags,instruments:importedVocab.instruments,
         presetsRemoved:importedVocab.presetsRemoved,updatedAt:Date.now()};
       scheduleVocabPush();
     }
@@ -5419,7 +5498,7 @@ function pushAotSeedFlag(user){
   if(name)data.name=name;
   if(vocab&&vocab.userId===user.id&&vocab.updatedAt>0){
     data.tradeVocab={sequences:vocab.sequences.slice(),
-      entryTags:vocab.entryTags.slice(),
+      entryTags:vocab.entryTags.slice(),instruments:vocabInstruments(),
       presetsRemoved:vocab.presetsRemoved===true,updatedAt:vocab.updatedAt};
   }
   supabaseClient.auth.updateUser({data:data}).then(function(res){
