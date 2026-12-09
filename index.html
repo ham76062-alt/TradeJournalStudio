@@ -617,9 +617,29 @@
   .chips button[aria-pressed="true"]{border-color:var(--accent);background:var(--surface-2);font-weight:600}
   .chips .plus-btn{width:2.75rem;height:2.75rem;flex-shrink:0;display:flex;align-items:center;justify-content:center;
     border-radius:999px;padding:0;font-size:1.125rem;line-height:1;color:var(--accent)}
-  .custom-tag-row{margin-top:.5rem;display:flex;gap:.5rem}
-  .custom-tag-row .input{flex:1;min-width:0}
+  .custom-tag-row{margin-top:.5rem;display:flex;gap:.5rem;flex-wrap:wrap}
+  .custom-tag-row .input{flex:1 1 10rem;min-width:0}
   .custom-tag-row .btn{flex-shrink:0}
+  /* personal sequence / entry lists: plus beside the selector opens
+     a manage panel with an add row and removable chips */
+  .vocab-select-row{display:flex;gap:.5rem;align-items:stretch}
+  .vocab-select-row .input{flex:1;min-width:0}
+  .vocab-select-row .plus-btn{width:2.75rem;flex-shrink:0;display:flex;align-items:center;justify-content:center;
+    border:1px solid var(--border);background:var(--surface);border-radius:999px;padding:0;
+    font-size:1.125rem;line-height:1;color:var(--accent)}
+  .vocab-manage{margin-top:.5rem;border:1px solid var(--border);background:var(--surface);
+    border-radius:var(--radius);padding:.75rem}
+  .vocab-manage .custom-tag-row{margin-top:0}
+  .vocab-manage-list{margin-top:.625rem;display:flex;flex-wrap:wrap;gap:.375rem}
+  .vocab-manage-chip{display:inline-flex;align-items:center;gap:.125rem;border:1px solid var(--border);
+    background:var(--surface-2);border-radius:999px;padding-left:.75rem;font-size:.875rem}
+  .vocab-manage-chip button{width:2.25rem;min-height:2.25rem;display:flex;align-items:center;justify-content:center;
+    border-radius:999px;font-size:1rem;line-height:1;color:var(--dim)}
+  @media (hover:hover) and (pointer:fine){
+    .vocab-manage-chip button:hover{color:var(--loss)}
+  }
+  .vocab-manage .hint{margin-top:.625rem}
+  .vocab-notice{margin:.5rem 0 0;font-size:.875rem;color:var(--accent)}
   .suggest{gap:.375rem}
   .suggest button{padding:.375rem .75rem;font-size:13px}
   .slots{margin-top:.75rem;display:flex;flex-direction:column;gap:.75rem}
@@ -805,7 +825,7 @@
   <div id="subswitch"></div>
   <div id="content"></div>
   <div class="backup">
-    <span id="saveStatus">Saved in this browser.</span>
+    <span id="saveStatus">Saved to your account.</span>
     <button type="button" class="btn" id="exportBtn">Export backup</button>
     <button type="button" class="btn" id="importBtn">Import backup</button>
     <span id="importConfirm" hidden>
@@ -827,9 +847,14 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0" integrity="sha384-WNkkpSDVun++lc5olg6hk3UJoG6WIndnfdfLtjOTYBJYWqroRMUETn46wGgXAmM5" crossorigin="anonymous"></script>
 <script>
 "use strict";
-/* Trading Journal — single-file app. Entries, notes and chart pictures are
-   saved in this browser (IndexedDB), so the file works opened directly in
-   Chrome and hosted as-is on GitHub Pages or Vercel. */
+/* Trading Journal — single-file app. Entries, notes and accounts
+   live in Supabase under the signed-in user's account; pictures,
+   videos and note files live in Cloudflare R2 (reached through the
+   media Worker below), except older media still in Supabase
+   storage, which keeps loading from there. Nothing journal-shaped
+   is cached in browser storage, so nothing of one user remains on
+   a shared computer for the next. Only Supabase Auth's own session
+   token is kept by the browser, which is how sign-in persists. */
 
 /* ================= SUPABASE CONFIG =================
    Fill these two in from your Supabase project:
@@ -839,6 +864,15 @@
    shown, but sign-in and sign-up cannot complete. */
 var SUPABASE_URL = "https://oxudropkjdtrzwwoggqv.supabase.co";
 var SUPABASE_ANON_KEY = "sb_publishable_qP2PXtARrBGa_aPs9cIi-Q_nOZZ1V6b";
+/* Media Worker (Cloudflare): new pictures, videos and note files
+   are stored in R2 through this Worker, which checks the signed-in
+   user's Supabase access token on every request and only allows
+   keys inside that user's own folder. No R2 keys live in this
+   page. Rows for R2 media store "r2:" + the R2 key in the same
+   storage_path column older rows use for a Supabase storage path,
+   which is how the two are told apart when loading. */
+var MEDIA_WORKER_URL = "https://journal-media.tradejournalstudio.workers.dev";
+var R2_PATH_PREFIX = "r2:";
 /* ADMIN: the one administrator account. Fill this with the exact email
    address the administrator signs up / signs in with. Only that account
    sees the AOT Notebook card inside the Notebook section; every
@@ -858,8 +892,160 @@ var KIND_TABS=[
   {kind:"hindsight",label:"Hindsight",singular:"hindsight trade"}
 ];
 var LAB_TABS=KIND_TABS.filter(function(t){return t.kind!=="trade";});
-var TRADE_TYPES=["Soup Sequence","Soup Sequence Fail","Reversal Sequence","Reversal Sequence Failed","Continuation"];
-var ENTRY_TAGS=["Turtle Soup","SMT","Displacement","Displacement Disrespect","Rebalance","Rebalance Failed","BPR","IFVG","Discreation"];
+/* Starting lists for every account. Each signed-in user gets their own
+   editable copy (their sequences and entry criteria): they can add
+   their own words and remove presets, and their lists never touch
+   anyone else's. The admin and new users alike start from these. */
+var PRESET_SEQUENCES=["Soup Sequence","Soup Sequence Fail","Reversal Sequence","Reversal Sequence Failed","Continuation"];
+var PRESET_ENTRY_TAGS=["Turtle Soup","SMT","Displacement","Displacement Disrespect","Rebalance","Rebalance Failed","BPR","IFVG","Discreation"];
+
+/* ---------- personal strategy vocabulary ----------
+   One list of trade types (sequences) and one of entry criteria per
+   account, stored only in the account itself (Supabase Auth user
+   metadata, key "tradeVocab") — never in browser storage. A list
+   the user has never edited has updatedAt 0 and is not pushed: it
+   is just the presets plus any custom words already on their
+   saved trades. */
+var VOCAB_KEY_PREFIX="trading-journal-vocab:"; /* legacy local key, cleared on sight */
+var VOCAB_MAX_ITEMS=60,VOCAB_MAX_LENGTH=40;
+var vocab=null; /* {userId,sequences,entryTags,updatedAt} for the signed-in user */
+var vocabPushTimer=null,vocabPushInFlight=false,vocabPushQueued=false;
+function currentUser(){return typeof authUser!=="undefined"?authUser:null;}
+function cleanVocabList(list){
+  if(!Array.isArray(list))return null;
+  var seen={},out=[];
+  list.forEach(function(item){
+    if(typeof item!=="string")return;
+    var value=item.trim().slice(0,VOCAB_MAX_LENGTH);
+    if(!value)return;
+    var key=value.toLowerCase();
+    if(seen[key])return;
+    seen[key]=true;
+    if(out.length<VOCAB_MAX_ITEMS)out.push(value);
+  });
+  return out;
+}
+function normalizeVocab(raw){
+  if(!raw||typeof raw!=="object")return null;
+  var sequences=cleanVocabList(raw.sequences);
+  var entryTags=cleanVocabList(raw.entryTags);
+  if(sequences===null||entryTags===null)return null;
+  return {sequences:sequences,entryTags:entryTags,
+    updatedAt:typeof raw.updatedAt==="number"&&isFinite(raw.updatedAt)?raw.updatedAt:0};
+}
+function derivedVocabWords(){
+  /* Custom words already saved on trades (e.g. entry types added with
+     the old custom-entry plus) join the starting lists. */
+  var sequences=[],entryTags=[];
+  if(typeof state==="undefined"||!state||!Array.isArray(state.entries)){
+    return {sequences:sequences,entryTags:entryTags};
+  }
+  function collect(list,value,presets){
+    var word=typeof value==="string"?value.trim():"";
+    if(!word||word.length>VOCAB_MAX_LENGTH)return;
+    var known=presets.concat(list).some(function(w){
+      return w.toLowerCase()===word.toLowerCase();});
+    if(!known)list.push(word);
+  }
+  state.entries.forEach(function(e){
+    collect(sequences,e.tradeType,PRESET_SEQUENCES);
+    (Array.isArray(e.entryTags)?e.entryTags:[]).forEach(function(t){
+      collect(entryTags,t,PRESET_ENTRY_TAGS);
+    });
+  });
+  return {sequences:sequences,entryTags:entryTags};
+}
+function defaultVocab(userId){
+  /* Only derive from trades already loaded for this account. At
+     sign-in nothing is loaded yet, so this is just the presets;
+     after the pull, mergeDerivedVocab folds in custom words from
+     the user's own trades. */
+  var derived={sequences:[],entryTags:[]};
+  if(typeof state!=="undefined"&&state&&state.sync&&state.sync.userId===userId){
+    derived=derivedVocabWords();
+  }
+  return {userId:userId,
+    sequences:PRESET_SEQUENCES.concat(derived.sequences),
+    entryTags:PRESET_ENTRY_TAGS.concat(derived.entryTags),updatedAt:0};
+}
+function remoteVocab(user){
+  return user&&user.user_metadata?normalizeVocab(user.user_metadata.tradeVocab):null;
+}
+function ensureVocab(user){
+  user=user||currentUser();
+  if(!user||!user.id)return null;
+  if(vocab&&vocab.userId===user.id)return vocab;
+  var remote=remoteVocab(user);
+  vocab=remote?{userId:user.id,sequences:remote.sequences,
+    entryTags:remote.entryTags,updatedAt:remote.updatedAt}:defaultVocab(user.id);
+  return vocab;
+}
+function vocabList(kind){
+  var v=ensureVocab();
+  if(v)return v[kind].slice();
+  return (kind==="sequences"?PRESET_SEQUENCES:PRESET_ENTRY_TAGS).slice();
+}
+function vocabSequences(){return vocabList("sequences");}
+function vocabEntryTags(){return vocabList("entryTags");}
+function setVocabList(kind,list){
+  var user=currentUser();
+  if(!user||!ensureVocab(user))return false;
+  vocab[kind]=cleanVocabList(list)||[];
+  vocab.updatedAt=Date.now();
+  scheduleVocabPush();
+  return true;
+}
+function mergeDerivedVocab(user){
+  /* After the pull: fold custom words from the user's own trades
+     into a list they have never edited. Once edited
+     (updatedAt > 0) the list is theirs alone and nothing is re-added,
+     so removed words stay removed. */
+  if(!user||!vocab||vocab.userId!==user.id||vocab.updatedAt!==0)return false;
+  var derived=derivedVocabWords(),changed=false;
+  ["sequences","entryTags"].forEach(function(kind){
+    derived[kind].forEach(function(word){
+      var known=vocab[kind].some(function(w){
+        return w.toLowerCase()===word.toLowerCase();});
+      if(!known&&vocab[kind].length<VOCAB_MAX_ITEMS){
+        vocab[kind].push(word);changed=true;
+      }
+    });
+  });
+  return changed;
+}
+function scheduleVocabPush(){
+  if(!currentUser()||typeof supabaseClient==="undefined"||!supabaseClient)return;
+  clearTimeout(vocabPushTimer);
+  vocabPushTimer=setTimeout(pushVocab,600);
+}
+function pushVocab(){
+  var user=currentUser();
+  if(!user||typeof supabaseClient==="undefined"||!supabaseClient)return Promise.resolve();
+  if(!vocab||vocab.userId!==user.id||vocab.updatedAt===0)return Promise.resolve();
+  var remote=remoteVocab(user);
+  if(remote&&remote.updatedAt>=vocab.updatedAt)return Promise.resolve(); /* account already has this or newer */
+  if(vocabPushInFlight){vocabPushQueued=true;return Promise.resolve();}
+  vocabPushInFlight=true;
+  var snapshot={sequences:vocab.sequences.slice(),
+    entryTags:vocab.entryTags.slice(),updatedAt:vocab.updatedAt};
+  var data={tradeVocab:snapshot};
+  var name=typeof resolveDisplayName==="function"?resolveDisplayName(user):"";
+  if(name)data.name=name; /* keep the display name whatever the merge does */
+  if(user.user_metadata&&user.user_metadata.aotSeeded)data.aotSeeded=true;
+  return supabaseClient.auth.updateUser({data:data}).then(function(res){
+    if(res&&!res.error&&authUser&&authUser.id===user.id){
+      if(!authUser.user_metadata)authUser.user_metadata={};
+      authUser.user_metadata.tradeVocab=snapshot;
+    }
+  }).catch(function(){/* offline: kept in memory and retried while signed in */})
+  .then(function(){
+    vocabPushInFlight=false;
+    if(vocabPushQueued||(vocab&&vocab.updatedAt>snapshot.updatedAt)){
+      vocabPushQueued=false;
+      scheduleVocabPush();
+    }
+  });
+}
 var MACROS=["NYOP"];
 ["AM","PM"].forEach(function(ap){[12,1,2,3,4,5,6,7,8,9,10,11].forEach(function(h){MACROS.push(h+":50 "+ap);});});
 var INSTRUMENTS=["NAS100 (NQ)","SP500 (ES)","Gold","BTC"];
@@ -960,13 +1146,31 @@ function seedNotes(){
   });
 }
 
-/* ---------- storage (IndexedDB, localStorage fallback) ---------- */
-var DB_NAME="hamdannq-trading-journal", DB_KEY="state-v1";
+/* ---------- state (memory only; the account is the store) ----------
+   Entries and notes exist in this tab's memory while signed in and
+   in Supabase under the user's account; their media sits in R2 (or,
+   for older items, Supabase storage). Nothing journal-shaped is
+   written to IndexedDB or local storage. */
 function emptySync(){
   return {userId:null,lastSyncAt:null,hashes:{entries:{},notes:{}},
     deletedEntries:[],deletedNotes:[],aotSeededUserId:null};
 }
 var state={entries:[],notes:[],sync:emptySync()};
+/* R2 media is fetched with the user's token and shown through blob
+   object URLs. Every such URL is registered here so signing out
+   (or switching account) revokes them all: nothing of the previous
+   user's media stays reachable on a shared computer. */
+var mediaObjectUrls={};
+function registerMediaObjectUrl(url){
+  if(url)mediaObjectUrls[url]=true;
+  return url;
+}
+function revokeMediaObjectUrls(){
+  Object.keys(mediaObjectUrls).forEach(function(url){
+    try{URL.revokeObjectURL(url);}catch(e){}
+  });
+  mediaObjectUrls={};
+}
 function normalizeState(){
   if(!Array.isArray(state.entries))state.entries=[];
   if(!Array.isArray(state.notes))state.notes=[];
@@ -1000,44 +1204,64 @@ function normalizeState(){
     if(n.notebook!=="main"&&n.notebook!=="second")n.notebook="second";
   });
 }
-var saveTimer=null;
-function idbOpen(){
-  return new Promise(function(res,rej){
-    if(!window.indexedDB){rej(new Error("no idb"));return;}
-    var req=indexedDB.open(DB_NAME,1);
-    req.onupgradeneeded=function(){req.result.createObjectStore("kv");};
-    req.onsuccess=function(){res(req.result);};
-    req.onerror=function(){rej(req.error);};
-  });
-}
-function loadState(){
-  return idbOpen().then(function(db){
-    return new Promise(function(res,rej){
-      var tx=db.transaction("kv","readonly").objectStore("kv").get(DB_KEY);
-      tx.onsuccess=function(){res(tx.result||null);};
-      tx.onerror=function(){rej(tx.error);};
+/* Older versions cached the journal in this browser. Remove any
+   residual copy (and the old display-name / voice / vocab keys) so
+   nothing of a previous user survives on a shared computer. The
+   Supabase Auth session token is left alone: it is how sign-in
+   persists, and it holds no journal data. */
+function clearResidualLocalJournal(){
+  try{
+    var keys=[];
+    for(var i=0;i<localStorage.length;i++)keys.push(localStorage.key(i));
+    keys.forEach(function(k){
+      if(k==="hamdannq-trading-journal"||k==="trading-journal-display-name"||
+         k==="trading-journal-voice-lang"||k.indexOf(VOCAB_KEY_PREFIX)===0){
+        localStorage.removeItem(k);
+      }
     });
-  }).catch(function(){
-    try{var raw=localStorage.getItem(DB_NAME);return raw?JSON.parse(raw):null;}
-    catch(e){return null;}
-  });
+  }catch(e){}
+  try{
+    if(window.indexedDB)indexedDB.deleteDatabase("hamdannq-trading-journal");
+  }catch(e){}
 }
+/* Wipe everything of the current user from this tab: entries, notes,
+   media, personal lists, drafts, filters and any residual local
+   cache. Runs on sign-out and before a different user enters. */
+function clearJournalState(){
+  revokeMediaObjectUrls();
+  state={entries:[],notes:[],sync:emptySync()};
+  vocab=null;
+  form=null;noteDraft=null;pendingImport=null;
+  aotComposer={title:"",body:"",images:[],files:[],error:""};
+  if(typeof ui!=="undefined"&&ui){
+    ui.tab="trade";ui.labKind="backtest";ui.search="";ui.outcomeFilter="";
+    ui.typeFilter="";ui.expandedId=null;ui.calKind="trade";
+    ui.calYear=new Date().getFullYear();ui.calMonth=new Date().getMonth();
+    ui.calSelected=todayLocal();ui.calExpandedId=null;ui.calTouched=false;
+    ui.notebook="second";ui.noteSearch="";ui.aotNoteSearch="";ui.aotOpen=false;
+    ui.editingNoteId=null;ui.confirmDeleteNoteId=null;ui.summaryFilter="all";
+    ui.galleryFilter="all";ui.pdfViewingId=null;ui.confirmDeleteEntryId=null;
+  }
+  if(typeof syncTimer!=="undefined"&&syncTimer)clearTimeout(syncTimer);
+  clearTimeout(vocabPushTimer);
+  vocabPushQueued=false;
+  if(typeof syncQueuedMode!=="undefined")syncQueuedMode=null;
+  if(typeof lastSyncError!=="undefined")lastSyncError=null;
+  if(typeof aotFlagAttemptedFor!=="undefined")aotFlagAttemptedFor=null;
+  clearResidualLocalJournal();
+  ["formRoot","lightboxRoot","toastRoot","reminderRoot"].forEach(function(id){
+    var el=document.getElementById(id);
+    if(el)el.innerHTML="";
+  });
+  var importConfirm=document.getElementById("importConfirm");
+  if(importConfirm)importConfirm.hidden=true;
+  document.body.style.overflow="";
+}
+/* Saving means pushing to the account. There is no local copy to fall
+   back on: if the push fails the change stays in memory and sync
+   retries while the user is signed in. */
 function persist(skipSync){
-  if(!skipSync)scheduleSync("push");
-  clearTimeout(saveTimer);
-  saveTimer=setTimeout(function(){
-    var snapshot=JSON.parse(JSON.stringify(state));
-    idbOpen().then(function(db){
-      return new Promise(function(res,rej){
-        var tx=db.transaction("kv","readwrite");
-        tx.objectStore("kv").put(snapshot,DB_KEY);
-        tx.oncomplete=res; tx.onerror=function(){rej(tx.error);};
-      });
-    }).catch(function(){
-      try{localStorage.setItem(DB_NAME,JSON.stringify(snapshot));}
-      catch(e){toast("Could not save — browser storage is full.");}
-    });
-  },150);
+  if(!skipSync)syncNow("push");
 }
 
 /* ---------- helpers ---------- */
@@ -1223,20 +1447,12 @@ var voiceNotice=null;  /* {id,message} to show on a field rebuilt by a re-render
 var voiceNoticeTimer=null;
 /* Recognition language: English (Ghana) by default, so the recogniser
    handles a Ghanaian accent better than the browser default would.
-   The choice is remembered on this device and used by every field. */
-var VOICE_LANG_KEY="trading-journal-voice-lang";
+   The choice lasts for this session only; nothing is stored locally. */
 var VOICE_LANGS=["en-GH","en-US","en-GB"];
-var voiceLang=(function(){
-  try{
-    var saved=localStorage.getItem(VOICE_LANG_KEY);
-    if(VOICE_LANGS.indexOf(saved)>=0)return saved;
-  }catch(e){}
-  return "en-GH";
-})();
+var voiceLang="en-GH";
 function setVoiceLang(lang){
   if(VOICE_LANGS.indexOf(lang)<0)return;
   voiceLang=lang;
-  try{localStorage.setItem(VOICE_LANG_KEY,lang);}catch(e){}
   Array.prototype.forEach.call(
     document.querySelectorAll("[data-voice-lang]"),function(sel){
       sel.value=lang;
@@ -2178,7 +2394,7 @@ function entryCardHTML(entry,expanded,showKind,index){
 }
 function entryCardBodyHTML(entry){
   var html='<div class="card-body expand-in"><dl class="grid">'+
-    detailField("Account",accountLabel(entry.account))+detailField("Narrative",entry.narrative)+"</dl>";
+    detailField("Account",accountLabel(entry.account))+detailField("HTF Narrative",entry.narrative)+"</dl>";
   if(entry.narrativeNote){
     html+='<div class="mt3"><p class="detail-lab">Narrative note</p><p class="detail-val">'+esc(entry.narrativeNote)+"</p></div>";
   }
@@ -2279,6 +2495,21 @@ function renderHeader(){
   $("#logBtn").textContent="+ Log a "+(kind===null?"trade":kindInfo(kind).singular);
 }
 
+/* Filter choices: the user's own sequence list, plus any sequence
+   saved on these entries that is no longer in the list, so old
+   entries can always be found by the word they were saved with. */
+function sequenceFilterOptions(scoped){
+  var options=vocabSequences();
+  function add(value){
+    if(!value)return;
+    var known=options.some(function(o){
+      return o.toLowerCase()===String(value).toLowerCase();});
+    if(!known)options.push(value);
+  }
+  scoped.forEach(function(e){add(e.tradeType);});
+  add(ui.typeFilter);
+  return options;
+}
 function journalView(kind){
   var scoped=state.entries.filter(function(e){return e.kind===kind;});
   var stats=computeStats(scoped);
@@ -2320,7 +2551,7 @@ function journalView(kind){
       OUTCOMES.map(function(o){return '<option value="'+o+'"'+(ui.outcomeFilter===o?" selected":"")+">"+o+"</option>";}).join("")+
     '</select><select class="input" id="typeFilter" aria-label="Filter by sequence">'+
       '<option value="">All sequences</option>'+
-      TRADE_TYPES.map(function(t){return '<option value="'+esc(t)+'"'+(ui.typeFilter===t?" selected":"")+">"+esc(t)+"</option>";}).join("")+
+      sequenceFilterOptions(scoped).map(function(t){return '<option value="'+esc(t)+'"'+(ui.typeFilter===t?" selected":"")+">"+esc(t)+"</option>";}).join("")+
     "</select></div></div>"+
     '<div id="entryListWrap">'+entryListHTML(kind)+"</div>";
   return html+"</section>";
@@ -3082,23 +3313,33 @@ function wireNoteEdit(){
 
 /* ---------- entry form ---------- */
 var form=null; /* working copy while the form is open */
+function vocabFormState(){
+  return {sequences:{open:false,draft:"",error:"",notice:""},
+    entryTags:{open:false,draft:"",error:"",notice:""}};
+}
 function emptyForm(kind){
   return {id:null,kind:kind,date:todayLocal(),time:nowLocal(),side:"",instrument:"NAS100 (NQ)",
     account:"",macro:"",tradeType:"",entryTags:[],narrative:"",narrativeNote:"",
-    riskPct:"",stopLoss:"",takeProfit:"",rr:"",outcome:"",mistakes:"",emotions:"",
+    riskPct:"",stopLoss:"",takeProfit:"",rr:"",rrAuto:false,outcome:"",mistakes:"",emotions:"",
     notes:"",reviewNotes:"",pnl:"",images:[],customLabel:"",error:"",dateError:"",
-    customTagOptions:[],customTagAdding:false,customTagDraft:"",customTagError:""};
+    vocab:vocabFormState()};
 }
 function formFromEntry(e){
   function s(v){return v===null||v===undefined?"":String(v);}
+  /* R:R fills itself from SL and TP: an entry saved without one gets
+     it on open, and one that matches SL/TP counts as auto-filled. */
+  var computed=(e.stopLoss&&e.takeProfit)?
+    Math.round((e.takeProfit/e.stopLoss)*100)/100:null;
+  var rr=e.rr,rrAuto=false;
+  if((rr===null||rr===undefined)&&computed!==null){rr=computed;rrAuto=true;}
+  else if(computed!==null&&rr===computed)rrAuto=true;
   return {id:e.id,kind:e.kind,date:e.date,time:e.time||"",side:e.side,instrument:e.instrument,
     account:accountLabel(e.account),macro:e.macro,tradeType:e.tradeType,entryTags:e.entryTags.slice(),
     narrative:e.narrative,narrativeNote:e.narrativeNote,riskPct:s(e.riskPct),
-    stopLoss:s(e.stopLoss),takeProfit:s(e.takeProfit),rr:s(e.rr),outcome:e.outcome,
+    stopLoss:s(e.stopLoss),takeProfit:s(e.takeProfit),rr:s(rr),rrAuto:rrAuto,outcome:e.outcome,
     mistakes:e.mistakes,emotions:e.emotions,notes:e.notes,reviewNotes:e.reviewNotes,
     pnl:s(e.pnl),images:JSON.parse(JSON.stringify(e.images)),customLabel:"",error:"",dateError:"",
-    customTagOptions:e.entryTags.filter(function(t){return ENTRY_TAGS.indexOf(t)<0;}),
-    customTagAdding:false,customTagDraft:"",customTagError:""};
+    vocab:vocabFormState()};
 }
 function segHTML(label,options,value,attr){
   return '<div><span class="lab">'+label+'</span><div class="seg" role="group" aria-label="'+label+'">'+
@@ -3187,14 +3428,55 @@ function setDateError(msg){
       '<p class="err date-error" role="alert" style="margin:.25rem 0 0">'+esc(msg)+"</p>");
   }else if(err)err.remove();
 }
-function customTagRowHTML(){
-  return '<div class="custom-tag-row">'+
-    '<input class="input" id="customTagInput" type="text" aria-label="Custom entry name" '+
-    'placeholder="e.g. Break and retest" value="'+esc(form.customTagDraft)+'">'+
-    '<button type="button" class="btn primary" id="customTagAdd">Add</button>'+
-    '<button type="button" class="btn" id="customTagCancel">Cancel</button></div>'+
-    (form.customTagError?'<p class="err custom-tag-error" role="alert" style="margin:.25rem 0 0">'+
-      esc(form.customTagError)+"</p>":"");
+/* Personal lists in the form. The plus beside each selector opens a
+   manage panel: type a name and Add to put it on your own list, tap
+   the × on a chip to take it off. Adding picks it for this trade.
+   Removing never changes a saved trade: a value already on this
+   entry stays picked here even after it leaves the list. */
+var VOCAB_KINDS={
+  sequences:{singular:"trade type",plural:"trade types",placeholder:"e.g. Break and retest"},
+  entryTags:{singular:"entry",plural:"entries",placeholder:"e.g. Break and retest"}
+};
+function sequenceOptionsHTML(){
+  var options=vocabSequences();
+  if(form.tradeType&&options.indexOf(form.tradeType)<0)options.push(form.tradeType);
+  return '<option value="">—</option>'+options.map(function(o){
+    return '<option value="'+esc(o)+'"'+(form.tradeType===o?" selected":"")+">"+esc(o)+"</option>";
+  }).join("");
+}
+function entryTagChipsHTML(){
+  var options=vocabEntryTags();
+  form.entryTags.forEach(function(t){
+    if(options.indexOf(t)<0)options.push(t);
+  });
+  return options.map(function(t){
+    return '<button type="button" data-f-tag="'+esc(t)+'" aria-pressed="'+
+      (form.entryTags.indexOf(t)>=0)+'">'+esc(t)+"</button>";
+  }).join("")+
+  '<button type="button" class="plus-btn" id="entryTagsVocabPlus" '+
+    'aria-label="Add or remove entries" aria-expanded="'+form.vocab.entryTags.open+'">+</button>';
+}
+function vocabManageHTML(kind){
+  var cfg=VOCAB_KINDS[kind],st=form.vocab[kind],list=vocabList(kind);
+  return '<div class="vocab-manage" data-vocab-manage="'+kind+'">'+
+    '<div class="custom-tag-row">'+
+    '<input class="input" id="'+kind+'VocabInput" type="text" '+
+      'aria-label="New '+cfg.singular+' name" placeholder="'+cfg.placeholder+'" '+
+      'value="'+esc(st.draft)+'">'+
+    '<button type="button" class="btn primary" id="'+kind+'VocabAdd">Add</button>'+
+    '<button type="button" class="btn" id="'+kind+'VocabDone">Done</button></div>'+
+    (st.error?'<p class="err" role="alert" style="margin:.5rem 0 0">'+esc(st.error)+"</p>":"")+
+    (st.notice?'<p class="vocab-notice" role="status">'+esc(st.notice)+"</p>":"")+
+    (list.length?
+      '<div class="vocab-manage-list" role="group" aria-label="Your '+cfg.plural+'">'+
+      list.map(function(item){
+        return '<span class="vocab-manage-chip"><span>'+esc(item)+"</span>"+
+          '<button type="button" data-vocab-remove="'+kind+'" data-vocab-value="'+esc(item)+'" '+
+          'aria-label="Remove '+esc(item)+" from your "+cfg.plural+'">×</button></span>';
+      }).join("")+"</div>":
+      '<p class="hint">Your list is empty. Add your first '+cfg.singular+" above.</p>")+
+    '<p class="hint">Your own list, saved to your account. Removing one only '+
+    "takes it off the list — trades already saved keep it.</p></div>";
 }
 function slotLabel(tf){
   var found=TIMEFRAMES.filter(function(t){return t.value===tf;})[0];
@@ -3295,16 +3577,18 @@ function renderForm(){
       selectHTML("f-account","Account",ACCOUNTS,form.account)+
     "</div>"+
     selectHTML("f-macro","Macro",MACROS,form.macro)+
-    selectHTML("f-type","Trade type",TRADE_TYPES,form.tradeType)+
-    '<div><span class="lab">Entries</span><div class="chips" role="group" aria-label="Entries">'+
-      ENTRY_TAGS.concat(form.customTagOptions.filter(function(t){
-        return ENTRY_TAGS.indexOf(t)<0;})).map(function(t){
-        return '<button type="button" data-f-tag="'+esc(t)+'" aria-pressed="'+(form.entryTags.indexOf(t)>=0)+'">'+esc(t)+"</button>";
-      }).join("")+
-      '<button type="button" class="plus-btn" id="customTagPlus" aria-label="Add a custom entry" '+
-      'aria-expanded="'+form.customTagAdding+'">+</button></div>'+
-      (form.customTagAdding?customTagRowHTML():"")+"</div>"+
-    '<div>'+selectHTML("f-narrative","Narrative",NARRATIVES,form.narrative)+
+    '<div><label class="lab" for="f-type">Sequence / Trade type</label>'+
+      '<div class="vocab-select-row"><select class="input" id="f-type">'+
+      sequenceOptionsHTML()+"</select>"+
+      '<button type="button" class="plus-btn" id="sequencesVocabPlus" '+
+      'aria-label="Add or remove trade types" aria-expanded="'+form.vocab.sequences.open+'">+</button></div>'+
+      '<div id="sequencesVocabWrap">'+
+      (form.vocab.sequences.open?vocabManageHTML("sequences"):"")+"</div></div>"+
+    '<div><span class="lab">Entries</span><div class="chips" id="entryTagChips" role="group" aria-label="Entries">'+
+      entryTagChipsHTML()+"</div>"+
+      '<div id="entryTagsVocabWrap">'+
+      (form.vocab.entryTags.open?vocabManageHTML("entryTags"):"")+"</div></div>"+
+    '<div>'+selectHTML("f-narrative","HTF Narrative",NARRATIVES,form.narrative)+
       '<label class="lab mt" for="f-narrative-note">Narrative note</label>'+
       voiceTextareaHTML("f-narrative-note",2,"Your draw on liquidity, what you expect from the higher time frame…",form.narrativeNote,"Narrative note")+
       voicePrivacyHTML()+"</div>"+
@@ -3390,112 +3674,170 @@ function wireForm(){
   function bindTagButton(btn){
     btn.addEventListener("click",function(){
       var t=btn.getAttribute("data-f-tag"),i=form.entryTags.indexOf(t);
-      if(i>=0)form.entryTags.splice(i,1);else form.entryTags.push(t);
-      btn.setAttribute("aria-pressed",i>=0?"false":"true");
+      if(i>=0){
+        form.entryTags.splice(i,1);
+        if(form.error==="You can pick up to 12 entries.")setFormError("");
+        /* a word no longer on the list only shows while it is picked */
+        if(vocabEntryTags().indexOf(t)<0)refreshEntryTagChips();
+        else btn.setAttribute("aria-pressed","false");
+      }else if(form.entryTags.length>=12){
+        setFormError("You can pick up to 12 entries.");
+      }else{
+        form.entryTags.push(t);
+        btn.setAttribute("aria-pressed","true");
+      }
     });
   }
-  Array.prototype.forEach.call(document.querySelectorAll("[data-f-tag]"),bindTagButton);
-  /* Custom entry types: circled plus opens a small input; the typed
-     type becomes a selected chip saved with the trade. */
-  var plusBtn=$("#customTagPlus");
-  function closeCustomTagRow(){
-    form.customTagAdding=false;form.customTagDraft="";form.customTagError="";
-    var row=$(".custom-tag-row");if(row)row.remove();
-    var errEl=$(".custom-tag-error");if(errEl)errEl.remove();
-    if(plusBtn){
-      plusBtn.setAttribute("aria-expanded","false");
-      plusBtn.focus({preventScroll:true});
-    }
+  function refreshEntryTagChips(){
+    var wrap=$("#entryTagChips");
+    if(!wrap)return;
+    wrap.innerHTML=entryTagChipsHTML();
+    Array.prototype.forEach.call(wrap.querySelectorAll("[data-f-tag]"),bindTagButton);
+    wireVocabPlus("entryTags");
   }
-  function cancelCustomTag(){closeCustomTagRow();}
-  if(plusBtn)plusBtn.addEventListener("click",function(){
-    if(form.customTagAdding){closeCustomTagRow();return;}
-    form.customTagAdding=true;
-    plusBtn.setAttribute("aria-expanded","true");
-    plusBtn.parentNode.insertAdjacentHTML("afterend",customTagRowHTML());
-    wireCustomTagRow();
-    refocusForm("#customTagInput");
-  });
-  function confirmCustomTag(){
-    var value=form.customTagDraft.trim();
-    var allOptions=ENTRY_TAGS.concat(form.customTagOptions.filter(function(t){
-      return ENTRY_TAGS.indexOf(t)<0;}));
-    var existing=null;
-    allOptions.forEach(function(o){
-      if(o.toLowerCase()===value.toLowerCase())existing=o;});
-    var error="";
-    if(!value)error="Type the entry name first.";
-    else if(value.length>40)error="Keep it to 40 characters or less.";
-    else if(existing&&form.entryTags.indexOf(existing)>=0)error="That entry is already added.";
-    else if(form.entryTags.length>=12)error="You can add up to 12 entries.";
-    if(error){
-      form.customTagError=error;
-      var errEl=$(".custom-tag-error");
-      if(errEl)errEl.textContent=error;
-      else{
-        var rowEl=$(".custom-tag-row");
-        if(rowEl)rowEl.insertAdjacentHTML("afterend",
-          '<p class="err custom-tag-error" role="alert" style="margin:.25rem 0 0">'+
-          esc(error)+"</p>");
-      }
-      var input=$("#customTagInput");
+  function refreshSequenceSelect(){
+    var sel=document.getElementById("f-type");
+    if(!sel)return;
+    sel.innerHTML=sequenceOptionsHTML();
+    sel.value=form.tradeType;
+  }
+  function refreshVocabSelector(kind){
+    if(kind==="sequences")refreshSequenceSelect();else refreshEntryTagChips();
+  }
+  /* Manage panels update in place like the rest of the form: only the
+     panel and its selector are rebuilt, never the whole form. */
+  function refreshVocabManage(kind,focus){
+    var wrap=document.getElementById(kind+"VocabWrap");
+    if(wrap)wrap.innerHTML=form.vocab[kind].open?vocabManageHTML(kind):"";
+    var plus=document.getElementById(kind+"VocabPlus");
+    if(plus)plus.setAttribute("aria-expanded",String(form.vocab[kind].open));
+    wireVocabManage(kind);
+    if(focus==="input"){
+      var input=document.getElementById(kind+"VocabInput");
       if(input){input.focus({preventScroll:true});
         try{input.setSelectionRange(input.value.length,input.value.length);}catch(e){}}
-      return;
-    }
-    var name=existing||value;
-    if(form.entryTags.indexOf(name)<0)form.entryTags.push(name);
-    if(!existing){
-      form.customTagOptions.push(name);
-      var chip=document.createElement("button");
-      chip.type="button";
-      chip.setAttribute("data-f-tag",name);
-      chip.setAttribute("aria-pressed","true");
-      chip.textContent=name;
-      bindTagButton(chip);
-      if(plusBtn)plusBtn.parentNode.insertBefore(chip,plusBtn);
-    }else{
-      Array.prototype.forEach.call(document.querySelectorAll("[data-f-tag]"),function(b){
-        if(b.getAttribute("data-f-tag")===name)b.setAttribute("aria-pressed","true");
-      });
-    }
-    closeCustomTagRow();
+    }else if(typeof focus==="number"){
+      var removes=wrap?wrap.querySelectorAll("[data-vocab-remove]"):[];
+      var target=removes[Math.min(focus,removes.length-1)]||
+        document.getElementById(kind+"VocabInput");
+      if(target)target.focus({preventScroll:true});
+    }else if(focus==="plus"&&plus)plus.focus({preventScroll:true});
   }
-  function wireCustomTagRow(){
-    var customInput=$("#customTagInput");
-    if(customInput){
-      customInput.addEventListener("input",function(){
-        form.customTagDraft=customInput.value;
-        if(form.customTagError){
-          form.customTagError="";
-          var errEl=$(".custom-tag-error");if(errEl)errEl.remove();
+  function closeVocabManage(kind){
+    var st=form.vocab[kind];
+    st.open=false;st.draft="";st.error="";st.notice="";
+    refreshVocabManage(kind,"plus");
+  }
+  function wireVocabPlus(kind){
+    var plus=document.getElementById(kind+"VocabPlus");
+    if(!plus)return;
+    plus.addEventListener("click",function(){
+      if(form.vocab[kind].open){closeVocabManage(kind);return;}
+      form.vocab[kind].open=true;
+      refreshVocabManage(kind,"input");
+    });
+  }
+  function pickVocabValue(kind,value){
+    if(kind==="sequences"){form.tradeType=value;return true;}
+    if(form.entryTags.indexOf(value)>=0)return true;
+    if(form.entryTags.length>=12)return false;
+    form.entryTags.push(value);return true;
+  }
+  function confirmVocabAdd(kind){
+    var cfg=VOCAB_KINDS[kind],st=form.vocab[kind];
+    var value=st.draft.trim(),list=vocabList(kind),existing=null;
+    list.forEach(function(o){
+      if(o.toLowerCase()===value.toLowerCase())existing=o;});
+    var error="";
+    if(!value)error="Type the "+cfg.singular+" name first.";
+    else if(value.length>VOCAB_MAX_LENGTH)
+      error="Keep it to "+VOCAB_MAX_LENGTH+" characters or less.";
+    else if(!existing&&list.length>=VOCAB_MAX_ITEMS)
+      error="Your list is full ("+VOCAB_MAX_ITEMS+"). Remove one first.";
+    if(error){st.error=error;st.notice="";refreshVocabManage(kind,"input");return;}
+    st.error="";st.draft="";
+    if(existing){
+      st.notice=pickVocabValue(kind,existing)
+        ?"Already in your list \u2014 picked it for this trade."
+        :"Already in your list. You already have 12 entries picked for this trade.";
+    }else{
+      setVocabList(kind,list.concat(value));
+      st.notice=pickVocabValue(kind,value)
+        ?"Added to your "+cfg.plural+" and picked for this trade."
+        :"Added to your "+cfg.plural+". You already have 12 entries picked for this trade.";
+    }
+    refreshVocabSelector(kind);
+    refreshVocabManage(kind,"input");
+  }
+  function removeVocabValue(kind,value,index){
+    var cfg=VOCAB_KINDS[kind],st=form.vocab[kind];
+    setVocabList(kind,vocabList(kind).filter(function(o){return o!==value;}));
+    st.error="";
+    st.notice="Removed from your "+cfg.plural+". Trades already saved keep it.";
+    refreshVocabSelector(kind);
+    refreshVocabManage(kind,index);
+  }
+  function wireVocabManage(kind){
+    var input=document.getElementById(kind+"VocabInput");
+    if(input){
+      input.addEventListener("input",function(){
+        form.vocab[kind].draft=input.value;
+        if(form.vocab[kind].error||form.vocab[kind].notice){
+          form.vocab[kind].error="";form.vocab[kind].notice="";
+          var panel=input.closest?input.closest(".vocab-manage"):null;
+          if(panel){
+            var errEl=panel.querySelector(".err");
+            if(errEl)errEl.remove();
+            var noticeEl=panel.querySelector(".vocab-notice");
+            if(noticeEl)noticeEl.remove();
+          }
         }
       });
-      customInput.addEventListener("keydown",function(ev){
-        if(ev.key==="Enter"){ev.preventDefault();confirmCustomTag();}
-        else if(ev.key==="Escape"){ev.preventDefault();cancelCustomTag();}
+      input.addEventListener("keydown",function(ev){
+        if(ev.key==="Enter"){ev.preventDefault();confirmVocabAdd(kind);}
+        else if(ev.key==="Escape"){ev.preventDefault();closeVocabManage(kind);}
       });
     }
-    var customAdd=$("#customTagAdd");
-    if(customAdd)customAdd.addEventListener("click",confirmCustomTag);
-    var customCancel=$("#customTagCancel");
-    if(customCancel)customCancel.addEventListener("click",cancelCustomTag);
+    var add=document.getElementById(kind+"VocabAdd");
+    if(add)add.addEventListener("click",function(){confirmVocabAdd(kind);});
+    var done=document.getElementById(kind+"VocabDone");
+    if(done)done.addEventListener("click",function(){closeVocabManage(kind);});
+    Array.prototype.forEach.call(
+      document.querySelectorAll('[data-vocab-remove="'+kind+'"]'),function(btn,index){
+        btn.addEventListener("click",function(){
+          removeVocabValue(kind,btn.getAttribute("data-vocab-value"),index);
+        });
+      });
   }
-  wireCustomTagRow();
+  refreshEntryTagChips();
+  wireVocabPlus("sequences");
+  wireVocabManage("sequences");
+  wireVocabManage("entryTags");
   bindField("f-date","date",function(){if(form.dateError)setDateError("");});
   bindField("f-time","time");
   bindField("f-instrument","instrument");bindField("f-account","account");
-  bindField("f-macro","macro");bindField("f-type","tradeType");
+  bindField("f-macro","macro");bindField("f-type","tradeType",refreshSequenceSelect);
   bindField("f-narrative","narrative");bindField("f-narrative-note","narrativeNote");
   bindField("f-risk","riskPct");bindField("f-pnl","pnl");
   bindField("f-notes","notes");bindField("f-emotions","emotions");
   bindField("f-mistakes","mistakes");bindField("f-review","reviewNotes");
-  bindField("f-rr","rr");bindField("f-custom-label","customLabel");
-  function rrHint(){
+  bindField("f-rr","rr",function(){form.rrAuto=false;});
+  bindField("f-custom-label","customLabel");
+  /* R:R calculates itself live: the moment SL and TP are both in, or
+     either changes, the R:R box fills with TP / SL. Typing an R:R by
+     hand still works; the next SL/TP change recalculates it. */
+  function updateAutoRr(){
     var rr=autoRr(),el=document.getElementById("f-rr");
+    if(rr!==null){
+      form.rr=String(rr);form.rrAuto=true;
+      if(el)el.value=form.rr;
+    }else if(form.rrAuto){
+      form.rr="";form.rrAuto=false;
+      if(el)el.value="";
+    }
     if(el)el.placeholder=rr!==null?String(rr):"2.0";
   }
-  bindField("f-sl","stopLoss",rrHint);bindField("f-tp","takeProfit",rrHint);
+  bindField("f-sl","stopLoss",updateAutoRr);bindField("f-tp","takeProfit",updateAutoRr);
   function addTheme(field,theme){
     var cur=form[field].trim();
     if(cur.toLowerCase().indexOf(theme.toLowerCase())>=0)return;
@@ -4111,15 +4453,33 @@ updateTopBtn();
 $("#exportBtn").addEventListener("click",function(){
   var exportNotes=(adminConfigured()&&!isAdmin())?
     state.notes.filter(function(n){return n.notebook!=="main";}):state.notes;
-  var blob=new Blob([JSON.stringify({app:"hamdannq-trading-journal",version:1,
-    exportedAt:new Date().toISOString(),entries:state.entries,notes:exportNotes},null,2)],
-    {type:"application/json"});
-  var a=document.createElement("a");
-  a.href=URL.createObjectURL(blob);
-  a.download="trading-journal-backup-"+todayLocal()+".json";
-  document.body.appendChild(a);a.click();a.remove();
-  setTimeout(function(){URL.revokeObjectURL(a.href);},4000);
-  toast("Backup downloaded.");
+  /* Media shown through blob object URLs is written into the backup
+     as data URLs, so the file stays self-contained and importable. */
+  var entriesCopy=JSON.parse(JSON.stringify(state.entries));
+  var notesCopy=JSON.parse(JSON.stringify(exportNotes));
+  var conversions=[];
+  entriesCopy.concat(notesCopy).forEach(function(item){
+    (item.images||[]).concat(item.files||[]).forEach(function(f){
+      if(/^blob:/.test(f.src||"")){
+        conversions.push(fetch(f.src).then(function(res){return res.blob();})
+          .then(blobToDataUrl).then(function(src){f.src=src;}));
+      }
+    });
+  });
+  Promise.all(conversions).then(function(){
+    var blob=new Blob([JSON.stringify({app:"hamdannq-trading-journal",version:1,
+      exportedAt:new Date().toISOString(),entries:entriesCopy,notes:notesCopy,
+      tradeVocab:{sequences:vocabSequences(),entryTags:vocabEntryTags()}},null,2)],
+      {type:"application/json"});
+    var a=document.createElement("a");
+    a.href=URL.createObjectURL(blob);
+    a.download="trading-journal-backup-"+todayLocal()+".json";
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(function(){URL.revokeObjectURL(a.href);},4000);
+    toast("Backup downloaded.");
+  }).catch(function(){
+    toast("Could not prepare the backup. Try again.");
+  });
 });
 var pendingImport=null;
 $("#importBtn").addEventListener("click",function(){
@@ -4145,7 +4505,7 @@ $("#importBtn").addEventListener("click",function(){
 $("#importYes").addEventListener("click",function(){
   if(pendingImport){
     /* Replacing the journal also replaces the synced copy: queue the old
-       synced rows for deletion and treat the backup as new local data. */
+       synced rows for deletion and treat the backup as new data to push. */
     var oldSync=state.sync||emptySync();
     state.entries.forEach(function(e){queueDeleted("entries",e);});
     state.notes.forEach(function(n){queueDeleted("notes",n);});
@@ -4160,7 +4520,13 @@ $("#importYes").addEventListener("click",function(){
         aotSeededUserId:oldSync.aotSeededUserId||null}};
     imported.entries.forEach(function(e){stripRemoteMeta(e);});
     imported.notes.forEach(function(n){stripRemoteMeta(n);});
+    var importedVocab=normalizeVocab(pendingImport.tradeVocab);
     state=imported;normalizeState();
+    if(importedVocab&&authUser){
+      vocab={userId:authUser.id,sequences:importedVocab.sequences,
+        entryTags:importedVocab.entryTags,updatedAt:Date.now()};
+      scheduleVocabPush();
+    }
     pendingImport=null;persist();render();toast("Backup imported.");
   }
   $("#importConfirm").hidden=true;
@@ -4169,21 +4535,26 @@ $("#importNo").addEventListener("click",function(){
   pendingImport=null;$("#importConfirm").hidden=true;
 });
 
-/* ---------- Supabase sync ----------
-   Local browser storage stays the offline cache. When signed in, entries,
-   entry chart pictures, notes and note files mirror to Supabase tables
-   public.entries / entry_images / notes / note_files and the private
-   storage buckets journal-images / note-files, under a folder named with
-   the user id. Remote row ids are kept on local items as remoteId. */
-var syncInFlight=false,syncQueuedMode=null,syncTimer=null;
+/* ---------- account sync ----------
+   After sign-in, entries and notes load from the Supabase tables
+   public.entries / entry_images / notes / note_files. The media
+   itself — entry chart pictures and videos, note pictures, videos
+   and files — is stored in Cloudflare R2 through the media Worker,
+   under a key starting with the user id; the table rows keep that
+   key (prefixed "r2:") in storage_path. Older rows whose
+   storage_path has no prefix point into the private Supabase
+   storage buckets journal-images / note-files and still load and
+   delete from there. Every change pushes back the same way. In
+   memory, remote row ids are kept on items as remoteId; nothing
+   is cached in the browser. */
+var syncInFlight=false,syncQueuedMode=null,syncTimer=null,syncPromise=null;
 var syncing=false,lastSyncError=null,lastSyncToastAt=0;
 function updateSaveStatus(){
   var el=$("#saveStatus");
   if(!el)return;
-  if(authUser&&syncing)el.textContent="Syncing to Supabase…";
-  else if(authUser&&lastSyncError)el.textContent="Saved in this browser · Supabase sync will retry when online.";
-  else if(authUser)el.textContent="Synced to Supabase · saved in this browser.";
-  else el.textContent="Saved in this browser.";
+  if(authUser&&syncing)el.textContent="Syncing to your account…";
+  else if(authUser&&lastSyncError)el.textContent="Not synced yet · will retry when online. Keep this tab open.";
+  else el.textContent="Saved to your account.";
 }
 function stripRemoteMeta(item){
   if(!item)return;
@@ -4309,38 +4680,148 @@ function fileStem(item){
   var id=String(item.id||"file").replace(/[^a-zA-Z0-9_-]/g,"-").slice(0,60)||"file";
   return id+"-"+hashString(item.src||"").slice(0,8);
 }
+/* ---------- media storage: R2 via the Worker, legacy Supabase ----------
+   A stored path starting with "r2:" is an R2 object (the rest is
+   its key, always inside the owner's folder); anything else is a
+   path in one of the old Supabase storage buckets. New uploads
+   always go to R2; legacy paths only ever load and delete. */
+function isR2Path(path){
+  return typeof path==="string"&&path.indexOf(R2_PATH_PREFIX)===0;
+}
+function r2Key(path){
+  return isR2Path(path)?path.slice(R2_PATH_PREFIX.length):path;
+}
+function mediaAccessToken(){
+  if(!supabaseClient||!supabaseClient.auth||
+     typeof supabaseClient.auth.getSession!=="function"){
+    return Promise.reject(new Error("Not signed in."));
+  }
+  return supabaseClient.auth.getSession().then(function(res){
+    var session=res&&res.data?res.data.session:null;
+    if(res&&res.error)throw res.error;
+    if(!session||!session.access_token)throw new Error("Not signed in.");
+    return session.access_token;
+  });
+}
+function workerFetch(pathAndQuery,options){
+  options=options||{};
+  return mediaAccessToken().then(function(token){
+    var headers={Authorization:"Bearer "+token};
+    Object.keys(options.headers||{}).forEach(function(k){
+      headers[k]=options.headers[k];
+    });
+    return fetch(MEDIA_WORKER_URL+pathAndQuery,{
+      method:options.method||"GET",headers:headers,body:options.body});
+  }).then(function(res){
+    if(!res.ok)throw new Error("Media storage request failed ("+res.status+").");
+    return res;
+  });
+}
+function uploadMediaToR2(path,blob,contentType){
+  var key=r2Key(path);
+  return workerFetch("/upload?key="+encodeURIComponent(key),{
+    method:"PUT",body:blob,
+    headers:{"Content-Type":contentType||blob.type||"application/octet-stream"}
+  }).then(function(res){
+    return res.json().catch(function(){return null;});
+  }).then(function(data){
+    if(data&&data.key&&data.key!==key){
+      throw new Error("Media storage returned a different key.");
+    }
+    return key;
+  });
+}
+function downloadMediaFromR2(path){
+  return workerFetch("/file?key="+encodeURIComponent(r2Key(path)))
+    .then(function(res){return res.blob();});
+}
+function deleteMediaFromR2(path){
+  return workerFetch("/file?key="+encodeURIComponent(r2Key(path)),
+    {method:"DELETE"}).then(function(){return null;});
+}
+/* Delete stored objects wherever they live: R2 paths through the
+   Worker, legacy paths from their Supabase bucket. */
+function deleteStoredMediaPaths(bucket,paths){
+  var r2Paths=paths.filter(isR2Path);
+  var legacyPaths=paths.filter(function(path){return !isR2Path(path);});
+  var chain=Promise.resolve();
+  if(legacyPaths.length){
+    chain=chain.then(function(){
+      return sbData(supabaseClient.storage.from(bucket).remove(legacyPaths));
+    });
+  }
+  r2Paths.forEach(function(path){
+    chain=chain.then(function(){return deleteMediaFromR2(path);});
+  });
+  return chain;
+}
+/* The bytes behind an in-memory media item, ready to upload: fresh
+   items carry a data URL, items loaded from R2 carry a blob URL. */
+function mediaItemBlob(item,fileType){
+  if(/^data:/.test(item.src||""))return Promise.resolve(dataUrlToBlob(item.src));
+  if(/^blob:/.test(item.src||"")){
+    return fetch(item.src).then(function(res){return res.blob();})
+      .then(function(blob){
+        var type=fileType||item.fileType||blob.type;
+        if(type&&blob.type!==type)return new Blob([blob],{type:type});
+        return blob;
+      });
+  }
+  return Promise.reject(new Error("That file could not be read for upload."));
+}
+/* Once an item is safely in R2, show it through a blob object URL
+   like media loaded back from R2, instead of holding the data URL. */
+function adoptR2BlobUrl(item,fileType){
+  if(!/^data:/.test(item.src||""))return;
+  try{
+    var blob=dataUrlToBlob(item.src);
+    item.src=registerMediaObjectUrl(URL.createObjectURL(blob));
+    if(!item.fileType)item.fileType=fileType||blob.type;
+  }catch(e){/* keep the data URL; it displays the same */}
+}
 function syncFileSet(bucket,table,parentColumn,parentId,descriptors){
   return fetchAllRows(table,parentColumn,parentId).then(function(existing){
     var byPath={},desired={};
     existing.forEach(function(row){byPath[row.storage_path]=row;});
     var chain=Promise.resolve();
     descriptors.forEach(function(d){
-      if(!/^data:/.test(d.item.src||"")){
+      if(!/^(data:|blob:)/.test(d.item.src||"")){
         if(d.item.storagePath)desired[d.item.storagePath]=true;
         return;
       }
       desired[d.path]=true;
       chain=chain.then(function(){
         var row=byPath[d.path];
-        if(row){d.item.remoteId=row.id;d.item.storagePath=d.path;return null;}
-        return sbData(supabaseClient.storage.from(bucket)
-          .upload(d.path,dataUrlToBlob(d.item.src),
-            {upsert:true,contentType:mimeFromSrc(d.item.src,d.fileType)}))
-          .then(function(){
-            var insertRow={storage_path:d.path};
-            Object.keys(d.row).forEach(function(k){insertRow[k]=d.row[k];});
-            return sbData(supabaseClient.from(table).insert(insertRow).select().single());
-          })
-          .then(function(inserted){
-            d.item.remoteId=inserted.id;d.item.storagePath=d.path;
-          });
+        if(row){
+          d.item.remoteId=row.id;d.item.storagePath=d.path;
+          if(isR2Path(d.path))adoptR2BlobUrl(d.item,d.fileType);
+          return null;
+        }
+        return mediaItemBlob(d.item,d.fileType).then(function(blob){
+          var contentType=mimeFromSrc(d.item.src,d.fileType);
+          if(contentType==="application/octet-stream"&&blob.type){
+            contentType=blob.type;
+          }
+          /* New media goes to R2; only a legacy path being restored
+             (its row vanished) uploads back to the old bucket. */
+          if(isR2Path(d.path))return uploadMediaToR2(d.path,blob,contentType);
+          return sbData(supabaseClient.storage.from(bucket)
+            .upload(d.path,blob,{upsert:true,contentType:contentType}));
+        }).then(function(){
+          var insertRow={storage_path:d.path};
+          Object.keys(d.row).forEach(function(k){insertRow[k]=d.row[k];});
+          return sbData(supabaseClient.from(table).insert(insertRow).select().single());
+        }).then(function(inserted){
+          d.item.remoteId=inserted.id;d.item.storagePath=d.path;
+          if(isR2Path(d.path))adoptR2BlobUrl(d.item,d.fileType);
+        });
       });
     });
     return chain.then(function(){
       var stale=existing.filter(function(row){return !desired[row.storage_path];});
       if(!stale.length)return null;
-      return sbData(supabaseClient.storage.from(bucket)
-          .remove(stale.map(function(row){return row.storage_path;})))
+      return deleteStoredMediaPaths(bucket,
+          stale.map(function(row){return row.storage_path;}))
         .catch(function(){return null;}) /* orphaned objects are harmless */
         .then(function(){
           return sbData(supabaseClient.from(table).delete()
@@ -4379,8 +4860,11 @@ function pushEntry(e,user){
   return save.then(function(saved){
     e.remoteId=saved.id;
     var descriptors=(e.images||[]).map(function(im){
+      var slot=String(im.timeframe||im.label||"chart")
+        .replace(/[^a-zA-Z0-9_-]/g,"-").slice(0,40)||"chart";
       return {item:im,fileType:mimeFromSrc(im.src,im.fileType),
-        path:im.storagePath||(user.id+"/entries/"+e.remoteId+"/"+fileStem(im)+extFor(im.src,im.name,im.fileType)),
+        path:im.storagePath||(R2_PATH_PREFIX+user.id+"/entries/"+e.remoteId+"/"+
+          slot+"-"+fileStem(im)+extFor(im.src,im.name,im.fileType)),
         row:{user_id:user.id,entry_id:e.remoteId,timeframe:im.timeframe||"",label:im.label||""}};
     });
     return syncFileSet("journal-images","entry_images","entry_id",e.remoteId,descriptors);
@@ -4407,7 +4891,7 @@ function pushNote(n,user){
       /* is_image marks the media grid (pictures and videos alike); the
          file_type tells them apart when the note is pulled back. */
       descriptors.push({item:im,fileType:mimeFromSrc(im.src,im.fileType),
-        path:im.storagePath||(user.id+"/notes/"+n.remoteId+"/"+fileStem(im)+ext),
+        path:im.storagePath||(R2_PATH_PREFIX+user.id+"/notes/"+n.remoteId+"/"+fileStem(im)+ext),
         row:{user_id:user.id,note_id:n.remoteId,
           name:im.name||((isVideoMedia(im)?"video":"picture")+ext),
           file_type:mimeFromSrc(im.src,im.fileType),is_image:true}});
@@ -4415,7 +4899,7 @@ function pushNote(n,user){
     (n.files||[]).forEach(function(f){
       var ext=extFor(f.src,f.name,f.fileType);
       descriptors.push({item:f,fileType:mimeFromSrc(f.src,f.fileType),
-        path:f.storagePath||(user.id+"/notes/"+n.remoteId+"/"+fileStem(f)+ext),
+        path:f.storagePath||(R2_PATH_PREFIX+user.id+"/notes/"+n.remoteId+"/"+fileStem(f)+ext),
         row:{user_id:user.id,note_id:n.remoteId,name:f.name||("file"+ext),
           file_type:mimeFromSrc(f.src,f.fileType),is_image:!!f.isImage}});
     });
@@ -4429,7 +4913,7 @@ function processTombstones(){
     return fetchAllRows(fileTable,parentColumn,id).then(function(rows){
       var paths=rows.map(function(r){return r.storage_path;});
       if(!paths.length)return null;
-      return sbData(supabaseClient.storage.from(bucket).remove(paths))
+      return deleteStoredMediaPaths(bucket,paths)
         .catch(function(){return null;});
     }).then(function(){
       return sbData(supabaseClient.from(table).delete().eq("id",id));
@@ -4446,17 +4930,33 @@ function processTombstones(){
 function pullRemote(){
   var cache={};
   state.entries.forEach(function(e){(e.images||[]).forEach(function(im){
-    if(im.storagePath&&im.src)cache[im.storagePath]=im.src;});});
+    if(im.storagePath&&im.src){
+      cache[im.storagePath]={src:im.src,fileType:im.fileType||mimeFromSrc(im.src)};
+    }});});
   state.notes.forEach(function(n){
     (n.images||[]).concat(n.files||[]).forEach(function(f){
-      if(f.storagePath&&f.src)cache[f.storagePath]=f.src;});
+      if(f.storagePath&&f.src){
+        cache[f.storagePath]={src:f.src,fileType:f.fileType||mimeFromSrc(f.src)};
+      }});
   });
+  /* R2 media is fetched through the Worker with the user's token
+     and shown via a blob object URL; legacy media still downloads
+     from its Supabase bucket exactly as before. */
   function srcFor(bucket,path){
     if(cache[path])return Promise.resolve(cache[path]);
+    if(isR2Path(path)){
+      return downloadMediaFromR2(path).then(function(blob){
+        if(!blob)throw new Error("A synced file could not be downloaded.");
+        return {src:registerMediaObjectUrl(URL.createObjectURL(blob)),
+          fileType:blob.type||""};
+      });
+    }
     return sbData(supabaseClient.storage.from(bucket).download(path))
       .then(function(blob){
         if(!blob)throw new Error("A synced file could not be downloaded.");
-        return blobToDataUrl(blob);
+        return blobToDataUrl(blob).then(function(src){
+          return {src:src,fileType:blob.type||mimeFromSrc(src)};
+        });
       });
   }
   var entryRows,imageRows,noteRows,fileRows;
@@ -4470,20 +4970,23 @@ function pullRemote(){
     var chain=Promise.resolve();
     imageRows.forEach(function(row){
       chain=chain.then(function(){
-        return srcFor("journal-images",row.storage_path).then(function(src){
+        return srcFor("journal-images",row.storage_path).then(function(media){
+          var fileType=media.fileType||mimeFromSrc(media.src);
           (imagesByEntry[row.entry_id]=imagesByEntry[row.entry_id]||[]).push({
             id:"sb-entry-image-"+row.id,timeframe:row.timeframe||"",label:row.label||"",
-            src:src,fileType:mimeFromSrc(src),isVideo:/^video\//.test(mimeFromSrc(src)),
+            src:media.src,fileType:fileType,isVideo:/^video\//.test(fileType),
             remoteId:row.id,storagePath:row.storage_path});
         });
       });
     });
     fileRows.forEach(function(row){
       chain=chain.then(function(){
-        return srcFor("note-files",row.storage_path).then(function(src){
+        return srcFor("note-files",row.storage_path).then(function(media){
           (filesByNote[row.note_id]=filesByNote[row.note_id]||[]).push({
-            id:"sb-note-file-"+row.id,name:row.name||"",fileType:row.file_type||"",
-            isImage:!!row.is_image,src:src,remoteId:row.id,storagePath:row.storage_path});
+            id:"sb-note-file-"+row.id,name:row.name||"",
+            fileType:row.file_type||media.fileType||"",
+            isImage:!!row.is_image,src:media.src,remoteId:row.id,
+            storagePath:row.storage_path});
         });
       });
     });
@@ -4558,15 +5061,37 @@ function mergeCollection(localItems,remoteItems,opts){
   });
   return {items:merged,adopted:adopted};
 }
+var aotFlagAttemptedFor=null;
+function pushAotSeedFlag(user){
+  /* Remember on the account that the AOT notes were seeded, so they
+     are not re-created on every sign-in if the admin deletes them. */
+  if(aotFlagAttemptedFor===user.id||!supabaseClient)return;
+  aotFlagAttemptedFor=user.id;
+  var data={aotSeeded:true};
+  var name=resolveDisplayName(user);
+  if(name)data.name=name;
+  if(vocab&&vocab.userId===user.id&&vocab.updatedAt>0){
+    data.tradeVocab={sequences:vocab.sequences.slice(),
+      entryTags:vocab.entryTags.slice(),updatedAt:vocab.updatedAt};
+  }
+  supabaseClient.auth.updateUser({data:data}).then(function(res){
+    if(res&&!res.error&&authUser&&authUser.id===user.id){
+      if(!authUser.user_metadata)authUser.user_metadata={};
+      authUser.user_metadata.aotSeeded=true;
+    }
+  }).catch(function(){});
+}
 function doSync(mode){
   var user=authUser;
   if(!user||!supabaseClient)return Promise.resolve();
-  normalizeState();
   if(state.sync.userId&&state.sync.userId!==user.id){
-    state.entries.forEach(stripRemoteMeta);
-    state.notes.forEach(stripRemoteMeta);
-    state.sync=emptySync();
+    /* state in memory belongs to a different account: wipe it,
+       never carry it into this user's journal */
+    clearJournalState();
   }
+  ensureVocab(user);
+  normalizeState();
+  function stillCurrent(){return !!(authUser&&authUser.id===user.id);}
   var admin=isAdminUser(user);
   if(adminConfigured()&&!admin){
     /* AOT notes belong to the admin account only: never keep or sync
@@ -4577,6 +5102,7 @@ function doSync(mode){
     aotComposer={title:"",body:"",images:[],files:[],error:""};
   }
   return processTombstones().then(function(){
+    if(!stillCurrent())return null; /* signed out / switched mid-sync */
     if(mode!=="full")return null;
     return pullRemote().then(function(remote){
       var initial=!state.sync.userId;
@@ -4600,17 +5126,21 @@ function doSync(mode){
       });
       if(admin&&state.sync.aotSeededUserId!==user.id){
         /* Admin's first sign-in: seed the AOT strategy notes into his
-           own Supabase account (pushed below like any other note, with
-           pictures/files going to the note-files bucket). Runs only
-           for the admin, and only once per account on this device. */
+           own Supabase account (pushed below like any other note).
+           The account remembers the seeding (aotSeeded metadata), so
+           deleting them later does not bring them back. */
         var hasAot=state.notes.some(function(n){return n.notebook==="main";});
-        if(!hasAot)state.notes=state.notes.concat(seedNotes());
+        var flagged=!!(user.user_metadata&&user.user_metadata.aotSeeded);
+        if(!hasAot&&!flagged)state.notes=state.notes.concat(seedNotes());
         state.sync.aotSeededUserId=user.id;
+        if(!flagged)pushAotSeedFlag(user);
       }
       normalizeState();
-      if(JSON.stringify({entries:state.entries,notes:state.notes})!==before)render();
+      var vocabChanged=mergeDerivedVocab(user);
+      if(vocabChanged||JSON.stringify({entries:state.entries,notes:state.notes})!==before)render();
     });
   }).then(function(){
+    if(!stillCurrent())return null;
     var chain=Promise.resolve();
     state.entries.forEach(function(e){
       if(!e.remoteId||state.sync.hashes.entries[e.remoteId]!==entryHash(e)){
@@ -4625,6 +5155,7 @@ function doSync(mode){
     });
     return chain;
   }).then(function(){
+    if(!stillCurrent())return;
     var entryHashes={},noteHashes={};
     state.entries.forEach(function(e){if(e.remoteId)entryHashes[e.remoteId]=entryHash(e);});
     state.notes.forEach(function(n){
@@ -4633,22 +5164,24 @@ function doSync(mode){
     state.sync.userId=user.id;
     state.sync.lastSyncAt=Date.now();
     lastSyncError=null;
-    persist(true);updateSaveStatus();
+    updateSaveStatus();
+    scheduleVocabPush(); /* retry a list edit that could not reach the account */
   });
 }
 function syncNow(mode){
   if(!authUser||!supabaseClient)return Promise.resolve();
   if(syncInFlight){
     if(mode==="full"||!syncQueuedMode)syncQueuedMode=mode;
-    return Promise.resolve();
+    return syncPromise||Promise.resolve();
   }
+  var user=authUser;
   syncInFlight=true;syncing=true;updateSaveStatus();
-  return doSync(mode).catch(function(err){
+  syncPromise=doSync(mode).catch(function(err){
+    if(!authUser||authUser.id!==user.id)return; /* previous user's sync */
     lastSyncError=err;
-    persist(true);
-    if(authUser&&Date.now()-lastSyncToastAt>30000){
+    if(Date.now()-lastSyncToastAt>30000){
       lastSyncToastAt=Date.now();
-      toast("Could not sync to Supabase. Your journal is saved in this browser.");
+      toast("Could not sync. Keep this tab open and check your connection.");
     }
   }).then(function(){
     syncInFlight=false;syncing=false;updateSaveStatus();
@@ -4658,63 +5191,23 @@ function syncNow(mode){
     }
     return null;
   });
+  return syncPromise;
 }
-function scheduleSync(mode){
-  if(!authUser||!supabaseClient)return;
-  clearTimeout(syncTimer);
-  syncTimer=setTimeout(function(){syncNow(mode);},700);
-}
-
 /* ---------- login (Supabase Auth: sign in, create account, password reset) ---------- */
 var supabaseClient=null,authUser=null,enteredUserId=null;
 var authError="",authNotice="",authEmail="",authName="",signingIn=false,authEntered=false;
 var authView="login";
-/* The name typed on Create account is saved with the account (Supabase
-   user metadata) and copied to local storage, so the journal header
-   pill can show it straight away, before any server round-trip. */
-var DISPLAY_NAME_KEY="trading-journal-display-name";
+/* The name typed on Create account is saved with the account
+   (Supabase user metadata) and read back from there for the header
+   pill. It is never copied into browser storage. */
 function cleanDisplayName(value){
   return typeof value==="string"?value.trim().slice(0,80):"";
-}
-function saveLocalDisplayName(name,email,userId){
-  name=cleanDisplayName(name);
-  if(!name)return;
-  try{
-    localStorage.setItem(DISPLAY_NAME_KEY,JSON.stringify({
-      name:name,
-      email:typeof email==="string"?email.trim().toLowerCase():"",
-      userId:userId||null
-    }));
-  }catch(e){/* storage unavailable: the metadata copy still applies */}
-}
-function readLocalDisplayName(){
-  try{
-    var raw=localStorage.getItem(DISPLAY_NAME_KEY);
-    if(!raw)return null;
-    var parsed=JSON.parse(raw);
-    if(parsed&&cleanDisplayName(parsed.name))return parsed;
-  }catch(e){}
-  return null;
 }
 function metadataDisplayName(user){
   return user&&user.user_metadata?cleanDisplayName(user.user_metadata.name):"";
 }
-function refreshLocalDisplayName(user){
-  var name=metadataDisplayName(user);
-  if(name&&user)saveLocalDisplayName(name,user.email,user.id);
-}
 function resolveDisplayName(user){
-  var fromAccount=metadataDisplayName(user);
-  if(fromAccount)return fromAccount;
-  var local=readLocalDisplayName();
-  if(!local)return "";
-  var name=cleanDisplayName(local.name);
-  if(!user)return name;
-  if(local.userId&&user.id)return local.userId===user.id?name:"";
-  if(local.email&&user.email){
-    return local.email===String(user.email).trim().toLowerCase()?name:"";
-  }
-  return name;
+  return metadataDisplayName(user);
 }
 function updateBrandPill(){
   var pill=$("#brandName"),text=$("#brandNameText");
@@ -4904,12 +5397,6 @@ function showAuth(mode){
           return;
         }
       }
-      if(view==="signup"){
-        /* save locally first, so the header pill shows this exact name
-           immediately, even before the sign-up request returns */
-        saveLocalDisplayName(authName,authEmail,null);
-        updateBrandPill();
-      }
       if(!supabaseClient){
         authError=view==="signup"
           ?"Could not create your account. Try again."
@@ -4942,10 +5429,6 @@ function showAuth(mode){
             authError="An account with this email already exists. Sign in instead.";
             showAuth(view);return;
           }
-          if(view==="signup"){
-            saveLocalDisplayName(authName,authEmail,res.data.user.id);
-            updateBrandPill();
-          }
           if(res.data.session){
             authError="";authNotice="";enterApp(res.data.user);return;
           }
@@ -4973,11 +5456,14 @@ function hideAuth(){
   $("#authRoot").innerHTML="";
 }
 function enterApp(user){
-  refreshLocalDisplayName(user);
   if(authUser&&enteredUserId===user.id){
-    authUser=user;hideAuth();render();startReminders();return;
+    authUser=user;ensureVocab(user);hideAuth();render();startReminders();return;
   }
+  /* A different account: wipe whatever the previous user left in
+     memory, then load only this user's data from Supabase. */
+  clearJournalState();
   authUser=user;enteredUserId=user.id;
+  ensureVocab(user);
   netAnim.target=null;netAnim.display=0;
   hideAuth();render();startReminders();
   syncNow("full");
@@ -4995,7 +5481,9 @@ function initAuth(){
       enterApp(session.user);
     }else if(event==="SIGNED_OUT"&&authUser){
       authUser=null;enteredUserId=null;authError="";authNotice="";
-      stopReminders();showAuth("login");render();
+      authEmail="";authName="";
+      clearJournalState();
+      stopReminders();showAuth("login");render();updateSaveStatus();
     }
   });
   showAuth("checking");
@@ -5011,33 +5499,39 @@ function initAuth(){
   });
 }
 $("#signOutBtn").addEventListener("click",function(){
+  var btn=this;
   function done(){
+    btn.disabled=false;btn.textContent="Sign out";
     authUser=null;enteredUserId=null;authError="";authNotice="";
-    form=null;renderForm();$("#lightboxRoot").innerHTML="";
-    stopReminders();showAuth("login");render();
+    authEmail="";authName="";
+    clearJournalState();
+    stopReminders();showAuth("login");render();updateSaveStatus();
   }
-  if(supabaseClient)supabaseClient.auth.signOut().then(done).catch(done);
-  else done();
+  function signOut(){
+    if(supabaseClient)supabaseClient.auth.signOut().then(done).catch(done);
+    else done();
+  }
+  /* Flush pending saves to the account first, then wipe this tab.
+     If the network hangs, sign out anyway after a few seconds:
+     leaving nothing behind matters more. */
+  btn.disabled=true;btn.textContent="Signing out…";
+  var flush=Promise.all([syncNow("push"),pushVocab()]);
+  var timeout=new Promise(function(res){setTimeout(res,8000);});
+  Promise.race([flush,timeout]).then(signOut).catch(signOut);
 });
 window.addEventListener("online",function(){
-  if(authUser)syncNow("full");
+  if(authUser){syncNow("full");scheduleVocabPush();}
 });
 
 /* ---------- start ---------- */
+clearResidualLocalJournal(); /* remove any cache older versions left */
 normalizeState();
 initSpotlight();
 initReveal();
 startClock();
 render();
 showAuth(supabaseConfigured()?"checking":"login");
-loadState().then(function(saved){
-  if(saved&&Array.isArray(saved.entries)&&Array.isArray(saved.notes)){
-    state=saved;normalizeState();render();
-  }else{
-    persist(true); /* first run: empty journal; AOT seeds only for the admin */
-  }
-  initAuth();
-});
+initAuth();
 </script>
 </body>
 </html>
