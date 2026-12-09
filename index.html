@@ -600,12 +600,6 @@
   .voice-status.listening{color:#fca5a5;border-color:rgba(248,113,113,.5)}
   .voice-status[hidden]{display:none}
   .voice-privacy{margin-top:.4375rem;line-height:1.45}
-  .voice-lang-row{margin-top:.5rem;display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;
-    font-size:.8125rem;color:var(--dim)}
-  .voice-lang{border:1px solid var(--border);background:var(--surface);color:var(--text);
-    border-radius:999px;padding:.375rem .75rem;font-size:.8125rem;font-family:inherit;outline:none}
-  .voice-lang:focus{border-color:var(--accent)}
-  .voice-lang:disabled{opacity:.5}
   @media (prefers-reduced-motion:reduce){.voice-btn.recording{animation:none}}
   input[type="date"].input,input[type="time"].input{width:100%;min-width:0}
   /* Date and Time stack full-width on phones, side by side when there is room */
@@ -1716,22 +1710,9 @@ var VOICE_PRIVACY="In Chrome, your speech goes to Google to become text. "+
 var voiceSession=null; /* the one active dictation, if any */
 var voiceNotice=null;  /* {id,message} to show on a field rebuilt by a re-render */
 var voiceNoticeTimer=null;
-/* Recognition language: English (Ghana) by default, so the recogniser
-   handles a Ghanaian accent better than the browser default would.
-   The choice lasts for this session only; nothing is stored locally. */
-var VOICE_LANGS=["en-GH","en-US","en-GB"];
-var voiceLang="en-GH";
-function setVoiceLang(lang){
-  if(VOICE_LANGS.indexOf(lang)<0)return;
-  voiceLang=lang;
-  Array.prototype.forEach.call(
-    document.querySelectorAll("[data-voice-lang]"),function(sel){
-      sel.value=lang;
-    });
-  if(voiceSession){
-    try{voiceSession.rec.lang=lang;}catch(e){}
-  }
-}
+/* Recognition language is automatic: no chooser and no hard-coded
+   language. Each person's browser default (navigator.language)
+   decides, the same way dictation behaves in the Muse app. */
 function speechRecognitionCtor(){
   return window.SpeechRecognition||window.webkitSpeechRecognition||null;
 }
@@ -1764,15 +1745,7 @@ function voiceTextareaHTML(id,rows,placeholder,value,label){
       esc(VOICE_PRIVACY)+'">'+micIconSVG()+"</button></div>";
 }
 function voicePrivacyHTML(){
-  var options=[["en-GH","English (Ghana)"],["en-US","English (US)"],
-    ["en-GB","English (UK)"]].map(function(pair){
-      return '<option value="'+pair[0]+'"'+
-        (voiceLang===pair[0]?" selected":"")+">"+pair[1]+"</option>";
-    }).join("");
-  return '<div class="voice-lang-row"><label>Voice language '+
-    '<select class="voice-lang" data-voice-lang '+
-    'aria-label="Voice typing language">'+options+"</select></label></div>"+
-    '<p class="hint voice-privacy">Tap a writing box, then tap its '+
+  return '<p class="hint voice-privacy">Tap a writing box, then tap its '+
     "microphone to dictate. "+esc(VOICE_PRIVACY)+"</p>";
 }
 function dispatchVoiceInput(field){
@@ -1944,7 +1917,7 @@ function startVoice(field,btn,status,cancelBtn,label){
   rec.continuous=true;
   rec.interimResults=true;
   rec.maxAlternatives=1;
-  rec.lang=voiceLang;
+  rec.lang=navigator.language||"";
   rec.onstart=function(){
     if(voiceSession!==session)return;
     session.everStarted=true;session.startedAt=Date.now();
@@ -1996,9 +1969,8 @@ function startVoice(field,btn,status,cancelBtn,label){
         "service. Check your connection, or keep typing.";
     }else if(error==="language-not-supported"){
       session.fatalMessage="Language not supported";
-      session.fatalToast="Voice typing doesn't support the chosen voice "+
-        "language in this browser yet. Pick another voice language, "+
-        "or keep typing as normal.";
+      session.fatalToast="Voice typing doesn't support your browser's "+
+        "language yet. You can keep typing as normal.";
     }else{
       session.fatalMessage="Voice typing stopped";
       session.fatalToast="Voice typing ran into a problem in this browser. "+
@@ -2138,11 +2110,6 @@ function wireVoiceFields(scope){
       voiceNotice=null;
       if(voiceNoticeTimer){clearTimeout(voiceNoticeTimer);voiceNoticeTimer=null;}
     }
-  });
-  Array.prototype.forEach.call(scope.querySelectorAll("[data-voice-lang]"),function(sel){
-    sel.value=voiceLang;
-    sel.disabled=!supported;
-    sel.addEventListener("change",function(){setVoiceLang(sel.value);});
   });
   if(!supported){
     Array.prototype.forEach.call(scope.querySelectorAll(".voice-privacy"),function(el){
@@ -2649,7 +2616,7 @@ function detailField(label,value){
 function entryCardHTML(entry,expanded,showKind,index){
   var title=entry.tradeType||[entry.side,entry.instrument].filter(Boolean).join(" ")||"Entry";
   var meta=fmtDate(entry.date)+(entry.time?" · "+entry.time:"")+
-    (entry.macro?" · "+entry.macro:"")+(entry.side?" · "+entry.side:"")+
+    (isAdmin()&&entry.macro?" · "+entry.macro:"")+(entry.side?" · "+entry.side:"")+
     (entry.instrument?" · "+entry.instrument:"")+
     (entry.images.length?" · "+entry.images.length+" chart"+(entry.images.length===1?"":"s"):"")+
     (showKind?" · "+kindInfo(entry.kind).label:"");
@@ -2849,7 +2816,7 @@ function entryListHTML(kind){
     if(ui.typeFilter&&e.tradeType!==ui.typeFilter)return false;
     if(ui.instrumentFilter&&e.instrument!==ui.instrumentFilter)return false;
     if(!q)return true;
-    return [e.tradeType,e.side,e.instrument,accountLabel(e.account),e.macro,e.narrative,e.narrativeNote,
+    return [e.tradeType,e.side,e.instrument,accountLabel(e.account),isAdmin()?e.macro:"",e.narrative,e.narrativeNote,
       e.outcome,e.mistakes,e.emotions,e.notes,e.reviewNotes,e.entryTags.join(" "),e.date,e.time]
       .join(" ").toLowerCase().indexOf(q)>=0;
   });
@@ -3886,7 +3853,7 @@ function renderForm(){
       segHTML("Side",["Long","Short"],form.side,"data-f-side")+
       selectHTML("f-account","Account",ACCOUNTS,form.account)+
     "</div>"+
-    selectHTML("f-macro","Macro",MACROS,form.macro)+
+    (isAdmin()?selectHTML("f-macro","Macro",MACROS,form.macro):"")+
     '<div><label class="lab" for="f-type">Trade type</label>'+
       '<div class="vocab-select-row"><select class="input" id="f-type">'+
       sequenceOptionsHTML()+"</select>"+
