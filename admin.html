@@ -347,7 +347,7 @@
 
     // Users
     try {
-      var usersResult = await supabase.from("profiles").select("*");
+      var usersResult = await supabase.from("profiles").select("name, last_seen");
       if (usersResult.error) throw usersResult.error;
       renderUsers(usersResult.data || []);
     } catch (err) {
@@ -359,7 +359,7 @@
     try {
       var feedbackResult = await supabase
         .from("feedback")
-        .select("id, name, email, message, created_at")
+        .select("id, name, message, created_at")
         .order("created_at", { ascending: false });
       if (feedbackResult.error) throw feedbackResult.error;
       renderFeedback(supabase, feedbackResult.data || []);

@@ -146,14 +146,6 @@
   .cal-sel .sub{font-size:.75rem;color:var(--dim);margin:.125rem 0 0}
   .cal-none{margin-top:1rem;border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);
     padding:1.5rem 1rem;text-align:center;font-size:.875rem;color:var(--dim)}
-  .notion{margin-top:2rem}
-  .notion h2{font-size:1rem;margin:0}
-  .notion-row{margin-top:.5rem;display:flex;gap:.375rem}
-  .notion-row a{flex:1;display:flex;align-items:center;justify-content:center;gap:.25rem;border:1px solid var(--border);
-    background:var(--surface);border-radius:999px;padding:.5rem .25rem;text-align:center;font-size:11px;font-weight:500;
-    line-height:1.25;color:var(--text);text-decoration:none;min-height:2.25rem}
-  @media (min-width:640px){.notion-row a{font-size:.75rem}}
-  .notion-row a span{color:var(--dim)}
   /* notebook */
   .nb{margin-top:1.5rem}
   .composer{margin-top:1rem;border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:1rem}
@@ -471,7 +463,7 @@
   .cal-day .p{font-size:.75rem}
   /* weekly review + summary */
   .weekly{margin-top:2rem}
-  .weekly h2,.notion h2{font-size:1rem;margin:0}
+  .weekly h2{font-size:1rem;margin:0}
   .weekly .sub2{font-size:.75rem;color:var(--dim);margin:.125rem 0 0}
   .weekly-card{margin-top:.75rem;border:1px solid var(--border);border-radius:var(--radius);padding:1rem}
   .weekly-card.expand-in{animation:expand-in .24s var(--ease) backwards}
@@ -501,14 +493,6 @@
     transform-origin:left center;animation:grow-x .65s var(--ease) backwards}
   @keyframes grow-x{from{transform:scaleX(0)}}
   .summary-count{margin:.75rem 0 0;font-size:.75rem;color:var(--dim)}
-  .notion{margin-top:2rem}
-  .notion-row{margin-top:.5rem;display:grid;grid-template-columns:repeat(2,1fr);gap:.5rem}
-  @media (min-width:640px){.notion-row{display:flex}}
-  .notion-row a{flex:1;display:flex;align-items:center;justify-content:center;gap:.25rem;
-    border:1px solid var(--border);border-radius:999px;padding:.5rem .5rem;text-align:center;
-    font-size:.875rem;font-weight:500;line-height:1.25;color:var(--text);text-decoration:none;min-height:2.75rem;
-    background:var(--surface);
-    -webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%)}
   /* notebook + note files */
   .nb{margin-top:1.5rem}
   .note-imgs{grid-template-columns:repeat(2,1fr)}
@@ -1165,12 +1149,6 @@ var TIMEFRAMES=[
 var EMOTION_THEMES=["FOMO","Forcing trades","Impatience","Revenge trading","Hesitation","Overconfidence"];
 var MISTAKE_THEMES=["Entering without manipulation","Moving the stop loss","Not waiting for the candle close",
   "Trading against the narrative / draw","Not waiting for the macro"];
-var NOTION_LINKS=[
-  {label:"Journal",href:"https://midnight-trout-ee1.notion.site/349c350fd0de80ca84ddd8f334a5e27b?v=349c350fd0de81f0b2f2000c0c589ecb&p=358c350fd0de80e29d98cc9cf4889f56&pm=s"},
-  {label:"Backtesting Journal",href:"https://midnight-trout-ee1.notion.site/345c350fd0de81b79799e866ab5fac17?v=345c350fd0de818caa90000c1eb91f58&pvs=73"},
-  {label:"Hindsight Trades",href:"https://midnight-trout-ee1.notion.site/346c350fd0de80d19c1cd08d81759830?v=346c350fd0de81c09d62000c14bf5987&pvs=73"},
-  {label:"Note book",href:"https://midnight-trout-ee1.notion.site/Note-book-345c350fd0de818ba5a8edb16438d1d5"}
-];
 /* Notebook sections, the same for every signed-in user. The AOT notes
    (notebook:"main" in the data) are not a section: they live in one
    admin-only card inside the Notebook section. */
@@ -1221,31 +1199,6 @@ function pastedFileName(mimeType){
   var ext=subtype==="jpeg"?"jpg":subtype==="quicktime"?"mov":
     (subtype.replace(/[^a-z0-9]/gi,"")||"png");
   return "pasted-file."+ext;
-}
-
-function seedNotes(){
-  var t=Date.now();
-  var rows=[
-    ["The model","Instruments: NAS100 (NQ) and SP500 (ES), compared for SMT. Timeframes 1M–Daily; entries keyed to the macros.\n\nThe model is a low RR high win rate — stop forcing high RR.\n\nMainly looking for: reversal sequence, reversal failed, and continuation. Rebalance respect / disrespect, and SMT fail."],
-    ["Soup Sequence","- Liquidity sweep (turtle soup)\n- Bullish displacement\n- Rebalance\n- Bullish displacement\n\nNQ and ES sweep the high and close doji bearish; you need to see a deep dive above or below the wick. The dive below the wick marks the real soup."],
-    ["Soup Sequence Fail","- Liquidity sweep\n- Candle closes above the liquidity sweep candle\n- Displacement\n- Rebalance\n- More displacement\n\nMeaning: price was supposed to deliver from a DOL, failed it, and keeps delivering the other way."],
-    ["Reversal Sequence","- Must be OFF a DOL (draw on liquidity)\n- Take the DOL\n- Watch whether the DOL holds or reverses (how price reacts to it)\n- Want to see the next 3–5 candles chop around\n- Before we take the high (re-soup)\n\nAfter a 15m draw is taken — chop 3–4 candles, re-soup, deliver opposite = classic reversal sequence."],
-    ["Reversal Sequence Failed","- Sweep the DOL\n- Next candle displaces lower and rebalances\n- 3rd candle does not displace higher\n- 5th candle prints lower\n- Rebalance, displace lower; next candle rebalances and displaces lower again\n\nChop 3–4 candles failing to re-soup, put in a rebalance and deliver — executable as reversal sequence failed."],
-    ["Continuation","- Only after a reversal sequence has formed, look for continuation with the trend\n- DOL and HTF analysis, displacement, manipulation, matrix model\n\nDeliver past the draw 3 candles after the one that took it, rebalance, execute for ~30 points or to the next draw."],
-    ["Displacement","Three or more candles closing in the same direction through a low or high can be considered displacement.\n\nDisplacement and displacement disrespect can be used on LTF and HTF to build narrative; disrespect = inversing a displacement leg / inversing a fake move.\n\nAlways wait for the next candle to tell you what is about to happen.\n\nDisplacement disrespect is based on CISD: wait for the close above to confirm CISD, then we are ready to disrespect the other side. If we fail to close higher and the following candles do not follow through, the move was manipulation."],
-    ["Rebalance","After displacement, price often rebalances into the imbalance and reacts; what price does after the reaction decides what happens next.\n\nRebalance a range puts in a swing low/high.\n- Displace from that swing = RESPECTING the rebalance.\n- React, then close below/through the swing low/high = DISRESPECTING the rebalance.\n\nDoji rebalance: dojis are rebalance in a trending market; wait for a displacement close above the doji candle."],
-    ["Rebalance Failed","Price is supposed to rebalance and respect the trend after the pullback, but disrespects the PDA and starts respecting the opposite PDA — that is the rebalance failing.\n\nIf there is a wick, wait for price to close below it.\n\nPattern: Wave 1 — wait for Wave 2 to disrespect the narrative."],
-    ["Balance Price Range (BPR)","BPRs are powerful, high-probability entry points.\n\nRespect: price pulls back and continues. Disrespect: price inverses and reverses. Can get a respect and an inverse."],
-    ["Sweeps / stop raids","Price sweeps a level (high/low), displaces above it, reverses, trades back into the range.\n\nPrice rebalances to the swept level and rejects there to continue."],
-    ["SMT","ES is used mainly for SMTs: watch how ES behaves when it takes a draw before NQ — can lead to an SMT delivery or an SMT fail."],
-    ["Standard Deviation","Really use standard deviation to its max. Levels: -1, -2, -2.5, 0.5, 0.618, 0.786."],
-    ["Risk management","- First trade wins → done for the day.\n- Loss → de-risk on the second trade."],
-    ["Open questions","- Reversal sequence only after a 15m draw is taken; classification of what follows (chop + re-soup = reversal; chop + failed re-soup + rebalance = reversal failed; drive past the draw within 3 candles + rebalance = continuation).\n- Same classification question for an M1 draw with a wick rejection (soup vs continuation by candle count after the draw).\n- HTF reversal forming → expect a sweep of the LRLR and leave the HRLR before continuing."]
-  ];
-  return rows.map(function(r,i){
-    return {id:"seed-"+i,notebook:"main",title:r[0],body:r[1],images:[],files:[],
-      createdAt:t-i*1000,updatedAt:t-i*1000};
-  });
 }
 
 /* ---------- state (the account is the store; this PC caches) ----------
@@ -2918,8 +2871,7 @@ function weeklyReviewHTML(selectedDate,animate){
   }
   return html+"</div></section>";
 }
-/* Summary: top mistakes and emotions, read-only, with the admin-only
-   Notion link pills in one row under the lists. */
+/* Summary: top mistakes and emotions, read-only. */
 function themeListHTML(title,items){
   var max=items.length?items[0].count:1;
   var html='<div class="theme-list"><h3>'+esc(title)+"</h3>";
@@ -2931,15 +2883,6 @@ function themeListHTML(title,items){
       Math.max(0.08,item.count/max)+')"></div></div></li>';
   }).join("")+"</ul></div>";
   return html;
-}
-function notionHTML(){
-  if(!isAdmin())return "";
-  return '<section class="notion" data-reveal style="--reveal-delay:70ms" aria-label="Your Notion journals">'+
-    "<h2>Your Notion journals</h2>"+
-    '<div class="notion-row">'+NOTION_LINKS.map(function(l){
-      return '<a class="hover-highlight" href="'+l.href+'" target="_blank" rel="noreferrer">'+
-        esc(l.label)+' <span aria-hidden="true">↗</span></a>';
-    }).join("")+"</div></section>";
 }
 function summaryPanelHTML(){
   var filter=ui.summaryFilter;
@@ -2964,8 +2907,7 @@ function summaryView(){
       return '<button type="button" role="tab" data-summary-filter="'+o.id+
         '" aria-selected="'+(ui.summaryFilter===o.id)+'">'+o.label+"</button>";
     }).join("")+"</div>"+
-    summaryPanelHTML()+
-    notionHTML();
+    summaryPanelHTML();
 }
 
 function calendarView(){
@@ -4965,16 +4907,6 @@ function noteSignature(n){
     (n.images||[]).map(function(im){return [im.storagePath||im.src,im.fileType||"",!!im.isVideo];}),
     (n.files||[]).map(function(f){return [f.name||"",f.storagePath||f.src];})]);
 }
-var seedNoteKeys=null;
-function isUnchangedSeedNote(n){
-  if(!/^seed-\d+$/.test(String(n.id)))return false;
-  if((n.images||[]).length||(n.files||[]).length)return false;
-  if(!seedNoteKeys){
-    seedNoteKeys={};
-    seedNotes().forEach(function(s){seedNoteKeys[s.title+"\n"+s.body]=true;});
-  }
-  return !!seedNoteKeys[n.title+"\n"+n.body];
-}
 function sbData(promise){
   return Promise.resolve(promise).then(function(res){
     if(res&&res.error)throw res.error;
@@ -5510,27 +5442,6 @@ function mergeCollection(localItems,remoteItems,opts){
   });
   return {items:merged,adopted:adopted};
 }
-var aotFlagAttemptedFor=null;
-function pushAotSeedFlag(user){
-  /* Remember on the account that the AOT notes were seeded, so they
-     are not re-created on every sign-in if the admin deletes them. */
-  if(aotFlagAttemptedFor===user.id||!supabaseClient)return;
-  aotFlagAttemptedFor=user.id;
-  var data={aotSeeded:true};
-  var name=resolveDisplayName(user);
-  if(name)data.name=name;
-  if(vocab&&vocab.userId===user.id&&vocab.updatedAt>0){
-    data.tradeVocab={sequences:vocab.sequences.slice(),
-      entryTags:vocab.entryTags.slice(),instruments:vocabInstruments(),
-      presetsRemoved:vocab.presetsRemoved===true,updatedAt:vocab.updatedAt};
-  }
-  supabaseClient.auth.updateUser({data:data}).then(function(res){
-    if(res&&!res.error&&authUser&&authUser.id===user.id){
-      if(!authUser.user_metadata)authUser.user_metadata={};
-      authUser.user_metadata.aotSeeded=true;
-    }
-  }).catch(function(){});
-}
 function doSync(mode){
   var user=authUser;
   if(!user||!supabaseClient)return Promise.resolve();
@@ -5565,7 +5476,7 @@ function doSync(mode){
         remote.notes.filter(function(n){return n.notebook!=="main";});
       var nm=mergeCollection(state.notes,remoteNotes,{
         hashes:state.sync.hashes.notes,hashFn:noteHash,
-        signatureFn:noteSignature,initial:initial,dropLocal:isUnchangedSeedNote});
+        signatureFn:noteSignature,initial:initial,dropLocal:null});
       state.entries=em.items;state.notes=nm.items;
       Object.keys(em.adopted).forEach(function(id){
         var e=state.entries.filter(function(x){return String(x.remoteId)===id;})[0];
@@ -5575,17 +5486,6 @@ function doSync(mode){
         var n=state.notes.filter(function(x){return String(x.remoteId)===id;})[0];
         if(n)state.sync.hashes.notes[id]=noteHash(n);
       });
-      if(admin&&state.sync.aotSeededUserId!==user.id){
-        /* Admin's first sign-in: seed the AOT strategy notes into his
-           own Supabase account (pushed below like any other note).
-           The account remembers the seeding (aotSeeded metadata), so
-           deleting them later does not bring them back. */
-        var hasAot=state.notes.some(function(n){return n.notebook==="main";});
-        var flagged=!!(user.user_metadata&&user.user_metadata.aotSeeded);
-        if(!hasAot&&!flagged)state.notes=state.notes.concat(seedNotes());
-        state.sync.aotSeededUserId=user.id;
-        if(!flagged)pushAotSeedFlag(user);
-      }
       normalizeState();
       var vocabChanged=mergeDerivedVocab(user);
       journalStateLoadedFor=user.id;
@@ -5811,6 +5711,13 @@ function upsertProfile(user){
 var supabaseClient=null,authUser=null,enteredUserId=null;
 var authError="",authNotice="",authEmail="",authName="",signingIn=false,authEntered=false;
 var authView="login";
+var recoveryPending=false,recoveryUser=null;
+var PASSWORD_RULE_MESSAGE="Password must be at least 6 characters, with a capital letter, a small letter, a number and a special character (like ! @ #).";
+function passwordMeetsRule(password){
+  return typeof password==="string"&&password.length>=6&&
+    /[a-z]/.test(password)&&/[A-Z]/.test(password)&&
+    /[0-9]/.test(password)&&/[^A-Za-z0-9]/.test(password);
+}
 /* The name typed on Create account is saved with the account
    (Supabase user metadata) and read back from there for the header
    pill. */
@@ -5844,6 +5751,21 @@ function authShell(inner){
 }
 function authFormHTML(view){
   var signup=view==="signup";
+  if(view==="recovery"){
+    return '<p class="auth-sub">Choose a new password for your account.</p>'+
+      '<form class="auth-form" id="authForm" novalidate>'+
+      '<div><label class="lab" for="auth-password">New password</label>'+
+      '<input class="auth-input" id="auth-password" type="password" '+
+        'autocomplete="new-password" placeholder="Create a new password"></div>'+
+      '<div><label class="lab" for="auth-confirm">Confirm password</label>'+
+      '<input class="auth-input" id="auth-confirm" type="password" autocomplete="new-password" '+
+        'placeholder="Repeat your new password"></div>'+
+      (authNotice?'<p class="auth-notice" role="status">'+esc(authNotice)+"</p>":"")+
+      (authError?'<p class="auth-error" role="alert">'+esc(authError)+"</p>":"")+
+      '<button type="submit" class="auth-btn"'+(signingIn?" disabled":"")+">"+
+        (signingIn?"Updating\u2026":"Set new password")+
+      "</button></form>";
+  }
   if(view==="reset"){
     return '<p class="auth-sub">Enter your email and we will send you a link to reset your password.</p>'+
       '<form class="auth-form" id="authForm" novalidate>'+
@@ -5886,7 +5808,7 @@ function authFormHTML(view){
 }
 function showAuth(mode){
   document.body.classList.add("auth-open");
-  if(mode==="login"||mode==="signup"||mode==="reset")authView=mode;
+  if(mode==="login"||mode==="signup"||mode==="reset"||mode==="recovery")authView=mode;
   var root=$("#authRoot"),html="";
   if(mode==="checking"){
     html=authShell('<p class="auth-sub" role="status">Checking sign-in…</p>');
@@ -5952,6 +5874,50 @@ function showAuth(mode){
     var view=authView;
     formEl.addEventListener("submit",function(ev){
       ev.preventDefault();
+      if(view==="recovery"){
+        var newPassword=$("#auth-password").value;
+        if(!passwordMeetsRule(newPassword)){
+          authError=PASSWORD_RULE_MESSAGE;authNotice="";showAuth(view);
+          var newPwEl=$("#auth-password");if(newPwEl)newPwEl.focus({preventScroll:true});
+          return;
+        }
+        if(newPassword!==$("#auth-confirm").value){
+          authError="Passwords do not match.";authNotice="";showAuth(view);
+          var confirmEl=$("#auth-confirm");if(confirmEl)confirmEl.focus({preventScroll:true});
+          return;
+        }
+        if(!supabaseClient){
+          authError="Could not update your password. Check your connection and try again.";
+          authNotice="";showAuth(view);return;
+        }
+        signingIn=true;authError="";authNotice="";showAuth(view);
+        supabaseClient.auth.updateUser({password:newPassword})
+          .then(function(res){
+            signingIn=false;
+            if(res&&res.error){
+              authError="Could not update your password. Try again, or request a new reset link.";
+              authNotice="";showAuth(view);return;
+            }
+            var user=(res&&res.data&&res.data.user)||recoveryUser;
+            /* Cancel every other session; this one stays signed in. */
+            function finish(){
+              recoveryPending=false;recoveryUser=null;
+              authError="";authNotice="";
+              if(user)enterApp(user);
+              else{
+                authNotice="Password updated. Sign in with your new password.";
+                showAuth("login");
+              }
+            }
+            supabaseClient.auth.signOut({scope:"others"}).then(finish).catch(finish);
+          })
+          .catch(function(){
+            signingIn=false;
+            authError="Could not update your password. Check your connection and try again.";
+            authNotice="";showAuth(view);
+          });
+        return;
+      }
       if(view==="reset"){
         authEmail=$("#auth-email").value.trim();
         if(!authEmail||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(authEmail)){
@@ -5964,7 +5930,8 @@ function showAuth(mode){
           authNotice="";showAuth(view);return;
         }
         signingIn=true;authError="";authNotice="";showAuth(view);
-        supabaseClient.auth.resetPasswordForEmail(authEmail)
+        supabaseClient.auth.resetPasswordForEmail(authEmail,
+            {redirectTo:"https://tradejournalstudio.vercel.app"})
           .then(function(res){
             signingIn=false;
             if(res&&res.error){
@@ -6000,8 +5967,8 @@ function showAuth(mode){
         authError="Enter your email and password.";authNotice="";showAuth(view);return;
       }
       if(view==="signup"){
-        if(password.length<6){
-          authError="Password must be at least 6 characters.";authNotice="";showAuth(view);
+        if(!passwordMeetsRule(password)){
+          authError=PASSWORD_RULE_MESSAGE;authNotice="";showAuth(view);
           var pw0=$("#auth-password");if(pw0)pw0.focus({preventScroll:true});
           return;
         }
@@ -6027,7 +5994,7 @@ function showAuth(mode){
             var msg=res.error?String(res.error.message||""):"";
             if(view==="signup"){
               authError=/already registered|already exists/i.test(msg)
-                ?"An account with this email already exists. Sign in instead."
+                ?"Could not create your account. Try signing in, or use a different email."
                 :"Could not create your account. Try again.";
             }else{
               authError=/invalid login credentials/i.test(msg)
@@ -6040,7 +6007,7 @@ function showAuth(mode){
           }
           if(view==="signup"&&Array.isArray(res.data.user.identities)&&
              res.data.user.identities.length===0){
-            authError="An account with this email already exists. Sign in instead.";
+            authError="Could not create your account. Try signing in, or use a different email.";
             showAuth(view);return;
           }
           if(res.data.session){
@@ -6059,9 +6026,10 @@ function showAuth(mode){
           showAuth(view);
         });
     });
-    var nameEl=$("#auth-name"),emailEl=$("#auth-email");
+    var nameEl=$("#auth-name"),emailEl=$("#auth-email"),pwEl=$("#auth-password");
     if(nameEl&&!authName)nameEl.focus({preventScroll:true});
     else if(emailEl&&!authEmail)emailEl.focus({preventScroll:true});
+    else if(view==="recovery"&&pwEl)pwEl.focus({preventScroll:true});
   }
 }
 function hideAuth(){
@@ -6088,6 +6056,30 @@ function enterApp(user){
   hydrateCachedMedia(user);
   syncNow("full");
 }
+/* A password-reset link lands back here with the recovery session in
+   the URL hash. Read it, scrub it from the address bar, and show the
+   set-new-password form instead of entering the journal. */
+function recoveryHashParams(){
+  var hash=window.location.hash||"";
+  if(hash.length<2)return null;
+  var params={};
+  hash.slice(1).split("&").forEach(function(pair){
+    var idx=pair.indexOf("=");
+    if(idx>0){
+      try{
+        params[decodeURIComponent(pair.slice(0,idx))]=
+          decodeURIComponent(pair.slice(idx+1).replace(/\+/g," "));
+      }catch(e){}
+    }
+  });
+  return params;
+}
+function scrubAuthHash(){
+  try{
+    window.history.replaceState(null,"",
+      window.location.pathname+window.location.search);
+  }catch(e){}
+}
 function initAuth(){
   if(!supabaseConfigured()){showAuth("login");return;}
   if(!window.supabase||typeof window.supabase.createClient!=="function"){
@@ -6096,8 +6088,18 @@ function initAuth(){
   supabaseClient=window.supabase.createClient(SUPABASE_URL.trim(),SUPABASE_ANON_KEY.trim(),{
     auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}
   });
+  var recovery=recoveryHashParams();
+  var isRecovery=!!(recovery&&recovery.type==="recovery"&&
+    recovery.access_token&&recovery.refresh_token);
+  var recoveryFailed=!!(recovery&&!isRecovery&&
+    (recovery.error_code==="otp_expired"||recovery.error==="access_denied"));
+  if(isRecovery||recoveryFailed)scrubAuthHash();
+  if(isRecovery)recoveryPending=true;
   supabaseClient.auth.onAuthStateChange(function(event,session){
-    if(event==="SIGNED_IN"&&session&&session.user&&enteredUserId!==session.user.id){
+    if(event==="PASSWORD_RECOVERY"&&session&&session.user){
+      recoveryPending=true;recoveryUser=session.user;
+      authError="";authNotice="";showAuth("recovery");
+    }else if(event==="SIGNED_IN"&&!recoveryPending&&session&&session.user&&enteredUserId!==session.user.id){
       enterApp(session.user);
     }else if(event==="SIGNED_OUT"&&authUser){
       authUser=null;enteredUserId=null;authError="";authNotice="";
@@ -6106,8 +6108,35 @@ function initAuth(){
       stopReminders();showAuth("login");render();updateSaveStatus();
     }
   });
+  if(isRecovery){
+    showAuth("checking");
+    supabaseClient.auth.setSession({
+      access_token:recovery.access_token,
+      refresh_token:recovery.refresh_token
+    }).then(function(res){
+      if(res&&!res.error&&res.data&&res.data.session&&res.data.session.user){
+        recoveryUser=res.data.session.user;
+        authError="";authNotice="";showAuth("recovery");
+      }else{
+        recoveryPending=false;recoveryUser=null;
+        authError="That reset link is no longer valid. Request a new one.";
+        authNotice="";showAuth("reset");
+      }
+    }).catch(function(){
+      recoveryPending=false;recoveryUser=null;
+      authError="That reset link is no longer valid. Request a new one.";
+      authNotice="";showAuth("reset");
+    });
+    return;
+  }
+  if(recoveryFailed){
+    authError="That reset link is no longer valid. Request a new one.";
+    authNotice="";showAuth("reset");
+    return;
+  }
   showAuth("checking");
   supabaseClient.auth.getSession().then(function(res){
+    if(recoveryPending)return; /* set-new-password form is showing */
     if(res.data&&res.data.session&&res.data.session.user){
       if(enteredUserId!==res.data.session.user.id)enterApp(res.data.session.user);
     }else{
@@ -6129,7 +6158,7 @@ $("#signOutBtn").addEventListener("click",function(){
     stopReminders();showAuth("login");render();updateSaveStatus();
   }
   function signOut(){
-    if(supabaseClient)supabaseClient.auth.signOut().then(done).catch(done);
+    if(supabaseClient)supabaseClient.auth.signOut({scope:"global"}).then(done).catch(done);
     else done();
   }
   /* Flush pending saves to the account first, then wipe this tab.
